@@ -8,9 +8,21 @@ from typing import Any
 
 import geopandas as gpd
 
+from db_schema import (
+    DEFAULT_DATABASE_PATH,
+    category_code,
+    difficulty_status_code,
+    init_schema,
+    insert_geometry,
+    optimize_database,
+    upsert_hut,
+)
 from find_hiking_routes import (
+    DEFAULT_ASCENT_M_PER_HOUR,
+    DEFAULT_DESCENT_M_PER_HOUR,
     DEFAULT_GPKG,
     DEFAULT_GRAPH,
+    DEFAULT_WALKING_SPEED_KMH,
     DEFAULT_ZIP,
     SWISSTOPO_WANDERWEGE_URL,
     build_routes_for_source,
@@ -23,17 +35,27 @@ from find_nearby_huts import (
     filter_huts_by_inclusion_column,
     filter_huts_by_inclusion_csv,
     load_huts,
+    marker_points,
+)
+from geometry_codec import (
+    DEFAULT_SIMPLIFY_TOLERANCE_M,
+    decode_polyline,
+    parse_linestring_wkt,
+    simplify_and_encode,
 )
 
 
-DEFAULT_DATABASE = Path("data") / "hiking_routes.sqlite"
+DEFAULT_DATABASE = DEFAULT_DATABASE_PATH
 DEFAULT_MIN_HOURS = 2.0
 DEFAULT_MAX_HOURS = 14.0
 DEFAULT_NEIGHBOR_RADIUS_KM = 30.0
-DEFAULT_WALKING_SPEED_KMH = 4.0
-DEFAULT_ASCENT_M_PER_HOUR = 400.0
-DEFAULT_DESCENT_M_PER_HOUR = 800.0
-SCHEMA_VERSION = "1"
+REVERSE_ENDPOINT_TOLERANCE_DEG = 0.0005  # ~50 m in Switzerland
+
+
+def log(message: str) -> None:
+    """Print a console log message prefixed with a local timestamp."""
+    timestamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{timestamp}] {message}", flush=True)
 
 
 def parse_args() -> argparse.Namespace:
@@ -64,6 +86,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ascent-m-per-hour", type=float, default=DEFAULT_ASCENT_M_PER_HOUR)
     parser.add_argument("--descent-m-per-hour", type=float, default=DEFAULT_DESCENT_M_PER_HOUR)
     parser.add_argument(
+        "--simplify-tolerance-m",
+        type=float,
+        default=DEFAULT_SIMPLIFY_TOLERANCE_M,
+        help="Douglas-Peucker simplification tolerance in meters (0 disables simplification).",
+    )
+    parser.add_argument(
         "--rebuild-graph",
         action="store_true",
         help="Rebuild the cached NetworkX graph from the swisstopo GeoPackage.",
@@ -76,47 +104,57 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _parse_optional_int(*values: object) -> int | None:
+    for value in values:
+        if value is None:
+            continue
+        try:
+            if value != value:  # NaN
+                continue
+        except TypeError:
+            pass
+        try:
+            return round(float(str(value).strip().replace(",", ".")))
+        except ValueError:
+            continue
+    return None
+
+
 def initialize_database(path: Path, append: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(path) as connection:
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS route_database_metadata (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS routes (
-                start_hut TEXT NOT NULL,
-                destination_hut TEXT NOT NULL,
-                duration_h REAL NOT NULL,
-                distance_km REAL NOT NULL,
-                ascent_m REAL NOT NULL,
-                descent_m REAL NOT NULL,
-                max_hiking_category TEXT NOT NULL,
-                difficulty_status TEXT NOT NULL,
-                geometry_wkt TEXT NOT NULL,
-                PRIMARY KEY (start_hut, destination_hut)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_routes_start_hut
-                ON routes(start_hut);
-            CREATE INDEX IF NOT EXISTS idx_routes_start_duration
-                ON routes(start_hut, duration_h);
-            CREATE INDEX IF NOT EXISTS idx_routes_start_category
-                ON routes(start_hut, max_hiking_category, duration_h);
-            """
-        )
+        init_schema(connection)
         if not append:
             connection.execute("DELETE FROM routes")
-        connection.execute(
-            """
-            INSERT INTO route_database_metadata(key, value)
-            VALUES ('schema_version', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            """,
-            (SCHEMA_VERSION,),
-        )
+            connection.execute(
+                """
+                DELETE FROM geometries
+                WHERE id NOT IN (SELECT geometry_id FROM access_routes WHERE geometry_id IS NOT NULL)
+                """
+            )
+
+
+def populate_huts(path: Path, huts: gpd.GeoDataFrame) -> dict[str, int]:
+    """Insert or update all included huts and return a {name: hut_id} mapping."""
+    points = marker_points(huts)
+    hut_ids: dict[str, int] = {}
+    with sqlite3.connect(path) as connection:
+        for index, row in huts.iterrows():
+            name = str(row.get("name"))
+            point = points.loc[index]
+            altitude_m = _parse_optional_int(
+                row.get("ele"), row.get("elevation"), row.get("alt"), row.get("quota")
+            )
+            source_id = int(index) if str(index).isdigit() else None
+            hut_ids[name] = upsert_hut(
+                connection,
+                name=name,
+                lat=float(point.y),
+                lon=float(point.x),
+                altitude_m=altitude_m,
+                source_id=source_id,
+            )
+    return hut_ids
 
 
 def write_database_metadata(path: Path, args: argparse.Namespace, huts: gpd.GeoDataFrame) -> None:
@@ -127,12 +165,13 @@ def write_database_metadata(path: Path, args: argparse.Namespace, huts: gpd.GeoD
         "min_hours": str(args.min_hours),
         "max_hours": str(args.max_hours),
         "neighbor_radius_km": str(args.neighbor_radius_km),
+        "simplify_tolerance_m": str(args.simplify_tolerance_m),
         "graph_path": str(args.graph_path),
     }
     with sqlite3.connect(path) as connection:
         connection.executemany(
             """
-            INSERT INTO route_database_metadata(key, value)
+            INSERT INTO metadata(key, value)
             VALUES (?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value
             """,
@@ -140,58 +179,101 @@ def write_database_metadata(path: Path, args: argparse.Namespace, huts: gpd.GeoD
         )
 
 
-def route_row_values(routes: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
-    return [
-        (
-            route["source_hut"],
-            route["destination_hut"],
-            route["duration_h"],
-            route["distance_km"],
-            route["ascent_m"],
-            route["descent_m"],
-            route["max_hiking_category"],
-            route["difficulty_status"],
-            route["geometry_wkt"],
-        )
-        for route in routes
-    ]
+def _coords_close(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    return (
+        abs(a[0] - b[0]) <= REVERSE_ENDPOINT_TOLERANCE_DEG
+        and abs(a[1] - b[1]) <= REVERSE_ENDPOINT_TOLERANCE_DEG
+    )
 
 
-def write_routes(path: Path, routes: list[dict[str, Any]]) -> None:
+def write_routes(
+    path: Path,
+    routes: list[dict[str, Any]],
+    hut_ids: dict[str, int],
+    simplify_tolerance_m: float,
+) -> int:
+    """Write simplified, encoded routes with A<->B geometry deduplication."""
     if not routes:
-        return
+        return 0
 
+    deduped = 0
     with sqlite3.connect(path) as connection:
-        connection.executemany(
-            """
-            INSERT OR REPLACE INTO routes (
-                start_hut,
-                destination_hut,
-                duration_h,
-                distance_km,
-                ascent_m,
-                descent_m,
-                max_hiking_category,
-                difficulty_status,
-                geometry_wkt
+        for route in routes:
+            start_id = hut_ids[str(route["source_hut"])]
+            end_id = hut_ids[str(route["destination_hut"])]
+            coords = parse_linestring_wkt(route["geometry_wkt"])
+
+            geometry_id: int | None = None
+            is_reversed = 0
+
+            # Reuse reverse direction geometry when endpoints match closely.
+            reverse_row = connection.execute(
+                """
+                SELECT r.geometry_id, g.data
+                FROM routes r
+                JOIN geometries g ON g.id = r.geometry_id
+                WHERE r.start_hut_id = ? AND r.end_hut_id = ? AND r.is_reversed = 0
+                """,
+                (end_id, start_id),
+            ).fetchone()
+            if reverse_row is not None:
+                rev_coords = decode_polyline(reverse_row[1])
+                if _coords_close(coords[0], rev_coords[-1]) and _coords_close(coords[-1], rev_coords[0]):
+                    geometry_id = int(reverse_row[0])
+                    is_reversed = 1
+                    deduped += 1
+
+            if geometry_id is None:
+                blob = simplify_and_encode(coords, tolerance_m=simplify_tolerance_m)
+                geometry_id = insert_geometry(connection, blob, encoding="polyline5")
+
+            ascent_m = round(float(route["ascent_m"]))
+            descent_m = round(float(route["descent_m"]))
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO routes (
+                    start_hut_id,
+                    end_hut_id,
+                    duration_h,
+                    distance_km,
+                    ascent_m,
+                    descent_m,
+                    elevation_change_m,
+                    max_category,
+                    difficulty_status,
+                    geometry_id,
+                    is_reversed
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    start_id,
+                    end_id,
+                    round(float(route["duration_h"]), 2),
+                    round(float(route["distance_km"]), 2),
+                    ascent_m,
+                    descent_m,
+                    ascent_m + descent_m,
+                    category_code(route["max_hiking_category"]),
+                    difficulty_status_code(route["difficulty_status"]),
+                    geometry_id,
+                    is_reversed,
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            route_row_values(routes),
-        )
+    return deduped
 
 
 def load_included_huts(args: argparse.Namespace) -> gpd.GeoDataFrame:
-    print(f"Loading huts from: {args.huts}")
+    log(f"Loading huts from: {args.huts}")
     huts = load_huts(args.huts)
     before_count = len(huts)
 
     if args.inclusion_csv:
         huts = filter_huts_by_inclusion_csv(huts, args.inclusion_csv)
-        print(f"Included {len(huts)} of {before_count} huts from: {args.inclusion_csv}")
+        log(f"Included {len(huts)} of {before_count} huts from: {args.inclusion_csv}")
     else:
         huts = filter_huts_by_inclusion_column(huts)
-        print(f"Included {len(huts)} of {before_count} huts from: {args.huts}")
+        log(f"Included {len(huts)} of {before_count} huts from: {args.huts}")
 
     if huts.empty:
         raise ValueError("No huts are included for routing.")
@@ -207,28 +289,30 @@ def main() -> None:
     if args.neighbor_radius_km <= 0:
         raise ValueError("--neighbor-radius-km must be greater than 0.")
 
-    print("Starting hiking route database fill.")
-    print(
+    log("Starting hiking route database fill.")
+    log(
         "Route constraints: "
         f"{args.min_hours:g}-{args.max_hours:g} h, "
         f"{args.neighbor_radius_km:g} km neighbor radius."
     )
-    print(f"SQLite database: {args.database}")
+    log(f"SQLite database: {args.database}")
 
     huts = load_included_huts(args)
     initialize_database(args.database, args.append)
+    hut_ids = populate_huts(args.database, huts)
     write_database_metadata(args.database, args, huts)
 
     graph = load_or_build_graph(args)
 
-    print("Snapping included huts to the trail graph.")
+    log("Snapping included huts to the trail graph.")
     snapped_nodes = nearest_graph_nodes(graph, hut_points_metric(huts))
 
     source_indices = huts.index.astype(int).tolist()
     total_routes = 0
+    total_deduped = 0
     for count, source_index in enumerate(source_indices, start=1):
         source_name = huts.loc[source_index].get("name")
-        print(
+        log(
             f"[{count}/{len(source_indices)}] Routing from {source_name!r}; "
             f"{total_routes} routes written so far."
         )
@@ -241,17 +325,22 @@ def main() -> None:
             neighbor_radius_km=args.neighbor_radius_km,
             snapped_nodes=snapped_nodes,
         )
-        write_routes(args.database, routes)
+        total_deduped += write_routes(
+            args.database, routes, hut_ids, simplify_tolerance_m=args.simplify_tolerance_m
+        )
         total_routes += len(routes)
-        print(
+        log(
             f"[{count}/{len(source_indices)}] Wrote {len(routes)} routes for "
-            f"{source_name!r}; {total_routes} total routes."
+            f"{source_name!r}; {total_routes} total routes ({total_deduped} geometries reused)."
         )
 
     write_database_metadata(args.database, args, huts)
-    print("Route database fill complete.")
-    print(f"Routes written: {total_routes}")
-    print(f"Database: {args.database}")
+    log("Optimizing SQLite database (ANALYZE + VACUUM)...")
+    optimize_database(args.database)
+    size_mb = args.database.stat().st_size / (1024 * 1024)
+    log("Route database fill complete.")
+    log(f"Routes written: {total_routes} ({total_deduped} geometries deduplicated)")
+    log(f"Database: {args.database} ({size_mb:.2f} MB)")
 
 
 if __name__ == "__main__":

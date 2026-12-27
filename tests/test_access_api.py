@@ -1,26 +1,62 @@
-import json
 import sqlite3
 
 import pytest
 from fastapi import HTTPException
 
 import app
+from db_schema import (
+    access_status_code,
+    category_code,
+    difficulty_status_code,
+    init_schema,
+    insert_geometry,
+    upsert_hut,
+    upsert_pt_stop,
+)
+from geometry_codec import encode_polyline_bytes
 
 
 @pytest.fixture
 def access_database(tmp_path, monkeypatch):
-    path = tmp_path / "access.sqlite"
-    monkeypatch.setattr(app, "DEFAULT_ACCESS_DATABASE", path)
+    path = tmp_path / "viamontana.sqlite"
+    monkeypatch.setattr(app, "DEFAULT_DATABASE", path)
     with sqlite3.connect(path) as connection:
-        connection.execute("CREATE TABLE access_routes (hut TEXT PRIMARY KEY, payload TEXT NOT NULL)")
-        for hut, geometry in [("Valley hut", "LINESTRING (8 46, 8.1 46.1)"), ("Ridge hut", None)]:
-            connection.execute("INSERT INTO access_routes VALUES (?, ?)", (hut, json.dumps({"hut_name": hut, "geometry_wkt": geometry})))
+        init_schema(connection)
+        valley_id = upsert_hut(connection, "Valley hut", 46.0, 8.0)
+        ridge_id = upsert_hut(connection, "Ridge hut", 46.2, 8.2)
+        stop_id = upsert_pt_stop(connection, "Valley stop", 45.95, 7.95)
+        geom_id = insert_geometry(connection, encode_polyline_bytes([(8.0, 46.0), (8.1, 46.1)]))
+        connection.execute(
+            """
+            INSERT INTO access_routes (
+                hut_id, pt_stop_id, status, arrival_duration_h, departure_duration_h,
+                distance_km, ascent_m, descent_m, max_category, difficulty_status,
+                hut_snap_m, pt_stop_snap_m, geometry_id
+            ) VALUES (?, ?, ?, 2.0, 1.5, 4.0, 500, 100, ?, ?, 10, 10, ?)
+            """,
+            (
+                valley_id,
+                stop_id,
+                access_status_code("candidate_computed"),
+                category_code("Wanderweg"),
+                difficulty_status_code("mapped"),
+                geom_id,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO access_routes (hut_id, status)
+            VALUES (?, ?)
+            """,
+            (ridge_id, access_status_code("no_connected_route")),
+        )
     return path
 
 
 def test_access_huts_include_results_without_paths(access_database):
     assert app.access_huts() == {"huts": ["Ridge hut", "Valley hut"]}
     assert app.access_route("Valley hut")["geometry_wkt"].startswith("LINESTRING")
+    assert app.access_route("Valley hut")["geometry_polyline"]
     assert app.access_route("Ridge hut")["geometry_wkt"] is None
 
 
@@ -32,7 +68,7 @@ def test_unknown_hut_uses_exact_parameterized_lookup(access_database):
 
 def test_missing_database_does_not_create_empty_file(tmp_path, monkeypatch):
     path = tmp_path / "missing.sqlite"
-    monkeypatch.setattr(app, "DEFAULT_ACCESS_DATABASE", path)
+    monkeypatch.setattr(app, "DEFAULT_DATABASE", path)
     with pytest.raises(HTTPException) as error:
         app.access_huts()
     assert error.value.status_code == 503

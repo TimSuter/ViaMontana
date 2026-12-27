@@ -1,82 +1,143 @@
-import json
 import sqlite3
 
 import pytest
 from fastapi import HTTPException
 
 import app
+from db_schema import (
+    access_status_code,
+    category_code,
+    difficulty_status_code,
+    init_schema,
+    insert_geometry,
+    upsert_hut,
+    upsert_pt_stop,
+)
+from geometry_codec import encode_polyline_bytes, parse_linestring_wkt
 
 
 @pytest.fixture
 def planner_data(tmp_path, monkeypatch):
-    routes = tmp_path / 'routes.sqlite'
-    access = tmp_path / 'access.sqlite'
-    monkeypatch.setattr(app, 'DEFAULT_DATABASE', routes)
-    monkeypatch.setattr(app, 'DEFAULT_ACCESS_DATABASE', access)
-    with sqlite3.connect(routes) as connection:
-        connection.execute('CREATE TABLE routes (start_hut TEXT, destination_hut TEXT, duration_h REAL, distance_km REAL, ascent_m REAL, descent_m REAL, max_hiking_category TEXT, difficulty_status TEXT, geometry_wkt TEXT)')
-        connection.execute("INSERT INTO routes VALUES ('A', 'B', 5, 10, 700, 400, 'Bergwanderweg', 'mapped', 'LINESTRING (8.1 46.1, 8.2 46.2)')")
-    with sqlite3.connect(access) as connection:
-        connection.execute('CREATE TABLE access_routes (hut TEXT PRIMARY KEY, payload TEXT)')
-        for name, lat, lon in [('A', 46.1, 8.1), ('B', 46.2, 8.2)]:
-            data = dict(hut_name=name, pt_stop_name=f'Stop {name}', hut_latitude=lat, hut_longitude=lon,
-                        pt_stop_latitude=46, pt_stop_longitude=8, duration_h=3, exit_duration_h=2,
-                        distance_km=6, ascent_m=900, descent_m=100, max_hiking_category='Bergwanderweg',
-                        difficulty_status='mapped', geometry_wkt=f'LINESTRING (8 46, {lon} {lat})')
-            connection.execute('INSERT INTO access_routes VALUES (?, ?)', (name, json.dumps(data)))
-    return access
+    path = tmp_path / "viamontana.sqlite"
+    monkeypatch.setattr(app, "DEFAULT_DATABASE", path)
+    with sqlite3.connect(path) as connection:
+        init_schema(connection)
+        a_id = upsert_hut(connection, "A", 46.1, 8.1, altitude_m=2100)
+        b_id = upsert_hut(connection, "B", 46.2, 8.2, altitude_m=2300)
+        route_geom = insert_geometry(connection, encode_polyline_bytes([(8.1, 46.1), (8.2, 46.2)]))
+        connection.execute(
+            """
+            INSERT INTO routes (
+                start_hut_id, end_hut_id, duration_h, distance_km, ascent_m, descent_m,
+                elevation_change_m, max_category, difficulty_status, geometry_id, is_reversed
+            ) VALUES (?, ?, 5, 10, 700, 400, 1100, ?, ?, ?, 0)
+            """,
+            (a_id, b_id, category_code("Bergwanderweg"), difficulty_status_code("mapped"), route_geom),
+        )
+        for hut_id, name, lat, lon in [(a_id, "A", 46.1, 8.1), (b_id, "B", 46.2, 8.2)]:
+            stop_id = upsert_pt_stop(connection, f"Stop {name}", 46.0, 8.0)
+            acc_geom = insert_geometry(connection, encode_polyline_bytes([(8.0, 46.0), (lon, lat)]))
+            connection.execute(
+                """
+                INSERT INTO access_routes (
+                    hut_id, pt_stop_id, status, arrival_duration_h, departure_duration_h,
+                    distance_km, ascent_m, descent_m, max_category, difficulty_status,
+                    hut_snap_m, pt_stop_snap_m, geometry_id
+                ) VALUES (?, ?, ?, 3, 2, 6, 900, 100, ?, ?, 10, 10, ?)
+                """,
+                (
+                    hut_id,
+                    stop_id,
+                    access_status_code("candidate_computed"),
+                    category_code("Bergwanderweg"),
+                    difficulty_status_code("mapped"),
+                    acc_geom,
+                ),
+            )
+    return path
 
 
 def test_two_days_is_one_overnight_and_two_access_legs(planner_data):
-    response = app.search_routes('A', 2, include_geometry=True)
-    trip, = response.itineraries
-    assert trip.huts == ['A']
+    response = app.search_routes("A", 2, include_geometry=True)
+    (trip,) = response.itineraries
+    assert trip.huts == ["A"]
     assert (trip.days, trip.overnight_stays) == (2, 1)
-    assert [leg.kind for leg in trip.legs] == ['arrival', 'departure']
-    assert [leg.start_hut for leg in trip.legs] == ['Stop A', 'A']
+    assert [leg.kind for leg in trip.legs] == ["arrival", "departure"]
+    assert [leg.start_hut for leg in trip.legs] == ["Stop A", "A"]
     assert trip.total_duration_h == 5
     assert trip.total_distance_km == 12
     assert trip.total_ascent_m == trip.total_descent_m == 1000
-    assert app.parse_linestring_coordinates(trip.legs[1].geometry_wkt)[0] == (8.1, 46.1)
+    assert parse_linestring_wkt(trip.legs[1].geometry_wkt)[0] == (8.1, 46.1)
 
 
 def test_three_days_adds_one_hut_leg_and_counts_all_totals(planner_data):
-    trip, = app.search_routes('A', 3).itineraries
-    assert trip.huts == ['A', 'B']
+    (trip,) = app.search_routes("A", 3).itineraries
+    assert trip.huts == ["A", "B"]
     assert (trip.days, trip.overnight_stays) == (3, 2)
-    assert [leg.kind for leg in trip.legs] == ['arrival', 'hut_to_hut', 'departure']
-    assert trip.legs[-1].destination_hut == 'Stop B'
+    assert [leg.kind for leg in trip.legs] == ["arrival", "hut_to_hut", "departure"]
+    assert trip.legs[-1].destination_hut == "Stop B"
     assert trip.total_duration_h == 10
     assert trip.total_distance_km == 22
     assert trip.total_ascent_m == 1700
     assert trip.total_descent_m == 1400
     assert all(leg.geometry_wkt is None for leg in trip.legs)
-    assert app.access_leg('B', 'departure').geometry_wkt
+    assert app.access_leg("B", "departure").geometry_wkt
 
 
-@pytest.mark.parametrize('limits', [dict(min_duration_h=2.5), dict(max_duration_h=2.5), dict(max_elevation_change_m=950), dict(min_elevation_change_m=1200)])
+def test_hut_markers_come_from_sqlite(planner_data):
+    markers = app.hut_markers()
+    assert [(m.hut, m.altitude_m) for m in markers] == [("A", 2100.0), ("B", 2300.0)]
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        dict(min_duration_h=2.5),
+        dict(max_duration_h=2.5),
+        dict(max_elevation_change_m=950),
+        dict(min_elevation_change_m=1200),
+    ],
+)
 def test_arrival_and_departure_ignore_daily_limits(planner_data, limits):
-    assert app.search_routes('A', 2, **limits).result_count == 1
+    assert app.search_routes("A", 2, **limits).result_count == 1
 
 
 def test_missing_exit_excludes_incomplete_trip(planner_data):
     with sqlite3.connect(planner_data) as connection:
-        connection.execute("DELETE FROM access_routes WHERE hut='B'")
-    assert app.search_routes('A', 3).result_count == 0
-    assert app.search_routes('A', 2).result_count == 1
+        connection.execute(
+            "DELETE FROM access_routes WHERE hut_id = (SELECT id FROM huts WHERE name = 'B')"
+        )
+    assert app.search_routes("A", 3).result_count == 0
+    assert app.search_routes("A", 2).result_count == 1
 
 
 def test_missing_arrival_and_no_one_day_trips(planner_data):
-    assert app.search_routes('unknown', 2).result_count == 0
+    assert app.search_routes("unknown", 2).result_count == 0
     with pytest.raises(HTTPException) as error:
-        app.search_routes('A', 1)
+        app.search_routes("A", 1)
     assert error.value.status_code == 422
 
 
-@pytest.mark.parametrize('limits', [dict(min_duration_h=6), dict(max_duration_h=4), dict(min_elevation_change_m=1200), dict(max_elevation_change_m=1000)])
+@pytest.mark.parametrize(
+    "limits",
+    [
+        dict(min_duration_h=6),
+        dict(max_duration_h=4),
+        dict(min_elevation_change_m=1200),
+        dict(max_elevation_change_m=1000),
+    ],
+)
 def test_hut_to_hut_legs_still_meet_limits(planner_data, limits):
-    assert app.search_routes('A', 3, **limits).result_count == 0
+    assert app.search_routes("A", 3, **limits).result_count == 0
+
+
+def test_category_filter_excludes_harder_legs(planner_data):
+    assert app.search_routes("A", 3, max_category="Wanderweg").result_count == 0
+    assert app.search_routes("A", 3, max_category="Bergwanderweg").result_count == 1
 
 
 def test_access_below_minimum_does_not_exclude_hut_to_hut_trip(planner_data):
-    assert app.search_routes('A', 3, min_duration_h=4, max_duration_h=6, min_elevation_change_m=1050).result_count == 1
+    assert (
+        app.search_routes("A", 3, min_duration_h=4, max_duration_h=6, min_elevation_change_m=1050).result_count
+        == 1
+    )

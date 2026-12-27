@@ -1,4 +1,5 @@
 ﻿hut_index,name,latitude,longitude,tourism,capacity,beds,capacity:persons,access,operator,website,reservation,opening_hours,include_in_evaluation
+10000,Berghaus Bargis,46.8537960172306,9.32663214993113,alpine_hut,,,,,,https://www.bargis-flims.ch/,,,1
 289,13 Etoiles,46.0977890,7.2244430,chalet,,,,,,,,,0
 1528,Aarbiwak,46.5555280,8.152229999999999,wilderness_hut,17,,,,SAC Pilatus,https://www.sac-pilatus.ch/,,,1
 861,Abanico,46.9603870,10.398448000000000,chalet,,,,,,,,,0

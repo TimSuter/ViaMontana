@@ -1,0 +1,1926 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../models/models.dart';
+import '../services/api_client.dart';
+import '../widgets/hut_marker_widget.dart';
+
+enum PlanningMode { builder, search }
+
+enum MapSource { osm, swisstopo }
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({
+    super.key,
+    required this.isDarkMode,
+    required this.onToggleTheme,
+    this.apiClient,
+  });
+
+  final bool isDarkMode;
+  final VoidCallback onToggleTheme;
+  final ViaMontanaApiClient? apiClient;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  static const LatLng _swissCenter = LatLng(46.8182, 8.2275);
+  static const Color _tripColor = Color(0xFF174C3A);
+  static const List<Color> _optionPalette = [
+    Color(0xFF0072B2),
+    Color(0xFFD55E00),
+    Color(0xFF8E44AD),
+    Color(0xFFCC397B),
+    Color(0xFFA07800),
+    Color(0xFF009EAA),
+    Color(0xFF6554C0),
+    Color(0xFF85502B),
+  ];
+  static const List<Color> _searchRouteColors = [
+    Color(0xFF7B2CBF),
+    Color(0xFF00876C),
+    Color(0xFF3F3F46),
+    Color(0xFF8B5CF6),
+    Color(0xFF2F6F4E),
+  ];
+  static const List<String> _languages = ['EN', 'DE', 'FR', 'IT'];
+
+  late final ViaMontanaApiClient _api;
+  late final bool _ownsApi;
+  final MapController _mapController = MapController();
+  final LayerHitNotifier<NextHut> _candidateHitNotifier = ValueNotifier(null);
+
+  PlanningMode _mode = PlanningMode.builder;
+  MapSource _mapSource = MapSource.osm;
+  String _language = 'EN';
+
+  bool _loadingHuts = true;
+  String? _loadError;
+  List<HutMarker> _huts = const [];
+  List<String> _hutNames = const [];
+  Map<String, HutMarker> _hutsByName = const {};
+  Set<String> _accessHuts = const {};
+
+  // Shared filter controllers
+  final _minHoursCtrl = TextEditingController(text: '4');
+  final _maxHoursCtrl = TextEditingController(text: '8');
+  final _minElevCtrl = TextEditingController(text: '0');
+  final _maxElevCtrl = TextEditingController(text: '2400');
+  final _daysCtrl = TextEditingController(text: '3');
+
+  // Trip builder state
+  int _builderRevision = 0;
+  final List<String> _tripHuts = [];
+  final List<RouteLeg> _tripLegs = [];
+  final Map<String, Color> _optionColors = {};
+  RouteLeg? _arrivalLeg;
+  bool _arrivalAttempted = false;
+  String? _arrivalError;
+  RouteLeg? _departureLeg;
+  bool _finishingTrip = false;
+  List<NextHut> _nextHuts = const [];
+  NextHut? _previewNextHut;
+  NextHut? _hoveredNextHut;
+  Offset? _hoverPosition;
+  bool _loadingNextHuts = false;
+  String? _builderError;
+  bool _detailsExpanded = false;
+
+  // Itinerary search state
+  String? _searchStartHut;
+  bool _searching = false;
+  String? _searchError;
+  List<Itinerary> _itineraries = const [];
+  Itinerary? _selectedItinerary;
+
+  bool get _isTripFinished => _departureLeg != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsApi = widget.apiClient == null;
+    _api = widget.apiClient ?? ViaMontanaApiClient();
+    _candidateHitNotifier.addListener(_onCandidatePolylineHit);
+    _loadInitialData();
+  }
+
+  @override
+  void dispose() {
+    _candidateHitNotifier.removeListener(_onCandidatePolylineHit);
+    _candidateHitNotifier.dispose();
+    _minHoursCtrl.dispose();
+    _maxHoursCtrl.dispose();
+    _minElevCtrl.dispose();
+    _maxElevCtrl.dispose();
+    _daysCtrl.dispose();
+    _mapController.dispose();
+    if (_ownsApi) _api.dispose();
+    super.dispose();
+  }
+
+  void _onCandidatePolylineHit() {
+    final hit = _candidateHitNotifier.value;
+    final leg = (hit != null && hit.hitValues.isNotEmpty)
+        ? hit.hitValues.first
+        : null;
+    if (_loadingNextHuts || _finishingTrip || _isTripFinished) {
+      if (_hoveredNextHut != null) {
+        setState(() {
+          _hoveredNextHut = null;
+          _hoverPosition = null;
+        });
+      }
+      return;
+    }
+    if (_hoveredNextHut?.destinationHut != leg?.destinationHut) {
+      setState(() {
+        _hoveredNextHut = leg;
+        _previewNextHut = leg;
+      });
+    }
+  }
+
+  void _onMapTap(TapPosition tapPosition, LatLng point) {
+    if (_mode != PlanningMode.builder ||
+        _loadingNextHuts ||
+        _finishingTrip ||
+        _isTripFinished) {
+      return;
+    }
+    final hit = _candidateHitNotifier.value;
+    if (hit != null && hit.hitValues.isNotEmpty) {
+      _addNextHut(hit.hitValues.first);
+    }
+  }
+
+  Color _colorForOption(RouteLeg leg) {
+    final key = '${leg.startHut}\u0000${leg.destinationHut}';
+    return _optionColors.putIfAbsent(key, () {
+      final index = _optionColors.length;
+      if (index < _optionPalette.length) return _optionPalette[index];
+      return HSLColor.fromAHSL(1.0, (index * 137.508) % 360, 0.7, 0.4).toColor();
+    });
+  }
+
+  Future<void> _loadInitialData() async {
+    setState(() {
+      _loadingHuts = true;
+      _loadError = null;
+    });
+    try {
+      final results = await Future.wait([
+        _api.fetchHutMarkers(),
+        _api.fetchAccessHuts(),
+      ]);
+      final huts = List<HutMarker>.from(results[0] as List<HutMarker>);
+      final access = results[1] as Set<String>;
+      huts.sort((a, b) => a.hut.toLowerCase().compareTo(b.hut.toLowerCase()));
+      if (!mounted) return;
+      setState(() {
+        _huts = huts;
+        _hutNames = huts.map((h) => h.hut).toList(growable: false);
+        _hutsByName = {for (final h in huts) h.hut: h};
+        _accessHuts = access;
+        _loadingHuts = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.toString();
+        _loadingHuts = false;
+      });
+    }
+  }
+
+  double _parseDouble(TextEditingController ctrl, double fallback) {
+    return double.tryParse(ctrl.text.trim()) ?? fallback;
+  }
+
+  int _parseInt(TextEditingController ctrl, int fallback) {
+    return int.tryParse(ctrl.text.trim()) ?? fallback;
+  }
+
+  Future<void> _selectStartHut(String hutName) async {
+    if (!_hutsByName.containsKey(hutName)) return;
+    if (_mode == PlanningMode.search) {
+      setState(() {
+        _searchStartHut = hutName;
+        _selectedItinerary = null;
+        _searchError = null;
+      });
+      _centerOnHut(hutName, zoom: 11);
+      return;
+    }
+
+    _builderRevision++;
+    setState(() {
+      _tripHuts
+        ..clear()
+        ..add(hutName);
+      _tripLegs.clear();
+      _optionColors.clear();
+      _arrivalLeg = null;
+      _arrivalAttempted = false;
+      _arrivalError = null;
+      _departureLeg = null;
+      _finishingTrip = false;
+      _previewNextHut = null;
+      _nextHuts = const [];
+      _builderError = null;
+      _detailsExpanded = false;
+    });
+    _centerOnHut(hutName, zoom: 11.5);
+    await _loadNextHuts();
+  }
+
+  Future<void> _loadNextHuts() async {
+    if (_tripHuts.isEmpty) return;
+    final minH = _parseDouble(_minHoursCtrl, 0);
+    final maxH = _parseDouble(_maxHoursCtrl, 14);
+    final minE = _parseDouble(_minElevCtrl, 0);
+    final maxE = _parseDouble(_maxElevCtrl, 5000);
+    if (minH > maxH || minE > maxE) {
+      setState(() {
+        _builderError = 'Minimum limits must not exceed maximum limits.';
+      });
+      return;
+    }
+
+    final version = ++_builderRevision;
+    final startHut = _tripHuts.first;
+    final currentHut = _tripHuts.last;
+    final needsArrival = !_arrivalAttempted;
+
+    setState(() {
+      _loadingNextHuts = true;
+      _builderError = null;
+      _previewNextHut = null;
+      _hoveredNextHut = null;
+      _hoverPosition = null;
+      _departureLeg = null;
+      _nextHuts = const [];
+    });
+
+    try {
+      final excluded = _tripHuts.length > 1
+          ? _tripHuts.sublist(0, _tripHuts.length - 1)
+          : const <String>[];
+
+      final nextFuture = _api.fetchNextHuts(
+        startHut: currentHut,
+        minDurationH: minH,
+        maxDurationH: maxH,
+        minElevationChangeM: minE,
+        maxElevationChangeM: maxE,
+        includeSuggestions: true,
+        excludedHuts: excluded,
+      );
+
+      RouteLeg? fetchedArrival = _arrivalLeg;
+      String? fetchedArrivalError = _arrivalError;
+      var attemptedArrival = _arrivalAttempted;
+
+      final List<NextHut> nextResults;
+      if (needsArrival) {
+        attemptedArrival = true;
+        final pair = await Future.wait([
+          nextFuture,
+          _api
+              .fetchAccessLeg(hut: startHut, direction: 'arrival')
+              .then<RouteLeg?>((v) => v)
+              .catchError((Object e) {
+            fetchedArrivalError = e.toString();
+            return null;
+          }),
+        ]);
+        nextResults = pair[0] as List<NextHut>;
+        fetchedArrival = pair[1] as RouteLeg?;
+        if (fetchedArrival == null && fetchedArrivalError == null) {
+          fetchedArrivalError = 'Arrival walk unavailable.';
+        }
+      } else {
+        nextResults = await nextFuture;
+      }
+
+      if (!mounted || version != _builderRevision) return;
+
+      final prevHut =
+          _tripLegs.isNotEmpty ? _tripLegs.last.startHut : null;
+      final filtered = prevHut == null
+          ? nextResults
+          : nextResults.where((n) => n.destinationHut != prevHut).toList();
+
+      setState(() {
+        _nextHuts = filtered;
+        _arrivalLeg = fetchedArrival;
+        _arrivalAttempted = attemptedArrival;
+        _arrivalError = fetchedArrivalError;
+        _loadingNextHuts = false;
+      });
+      _fitCurrentTripAndOptions();
+    } catch (e) {
+      if (!mounted || version != _builderRevision) return;
+      setState(() {
+        _builderError = e.toString();
+        _loadingNextHuts = false;
+      });
+    }
+  }
+
+  Future<void> _addNextHut(NextHut leg) async {
+    if (_loadingNextHuts || _finishingTrip || _isTripFinished) return;
+    setState(() {
+      _tripHuts.add(leg.destinationHut);
+      _tripLegs.add(leg);
+      _departureLeg = null;
+      _previewNextHut = null;
+    });
+    await _loadNextHuts();
+  }
+
+  Future<void> _undoLastStep() async {
+    if (_finishingTrip) return;
+    if (_tripLegs.isEmpty && !_isTripFinished) return;
+    _builderRevision++;
+    setState(() {
+      if (_isTripFinished) {
+        _departureLeg = null;
+      } else {
+        _tripLegs.removeLast();
+        _tripHuts.removeLast();
+      }
+      _previewNextHut = null;
+      _builderError = null;
+    });
+    await _loadNextHuts();
+  }
+
+  Future<void> _finishViaPublicTransport() async {
+    if (_tripHuts.isEmpty || _loadingNextHuts || _finishingTrip || _isTripFinished) {
+      return;
+    }
+    final version = ++_builderRevision;
+    final hut = _tripHuts.last;
+    setState(() {
+      _finishingTrip = true;
+      _builderError = null;
+      _previewNextHut = null;
+      _hoveredNextHut = null;
+      _hoverPosition = null;
+    });
+    try {
+      final dep = await _api.fetchAccessLeg(hut: hut, direction: 'departure');
+      if (!mounted || version != _builderRevision) return;
+      if (dep == null) {
+        setState(() {
+          _finishingTrip = false;
+          _builderError =
+              'No mapped public transport exit is available for $hut. Choose another hut or continue hiking.';
+        });
+        return;
+      }
+      setState(() {
+        _departureLeg = dep;
+        _finishingTrip = false;
+        _nextHuts = const [];
+      });
+      _fitCurrentTripAndOptions();
+    } catch (e) {
+      if (!mounted || version != _builderRevision) return;
+      setState(() {
+        _finishingTrip = false;
+        _builderError = e.toString();
+      });
+    }
+  }
+
+  void _resetBuilder() {
+    _builderRevision++;
+    setState(() {
+      _tripHuts.clear();
+      _tripLegs.clear();
+      _optionColors.clear();
+      _arrivalLeg = null;
+      _arrivalAttempted = false;
+      _arrivalError = null;
+      _departureLeg = null;
+      _finishingTrip = false;
+      _nextHuts = const [];
+      _previewNextHut = null;
+      _hoveredNextHut = null;
+      _hoverPosition = null;
+      _loadingNextHuts = false;
+      _builderError = null;
+      _detailsExpanded = false;
+      _minHoursCtrl.text = '4';
+      _maxHoursCtrl.text = '8';
+      _minElevCtrl.text = '0';
+      _maxElevCtrl.text = '2400';
+    });
+    try {
+      _mapController.move(_swissCenter, 8.2);
+    } catch (_) {}
+  }
+
+  Future<void> _runSearch() async {
+    final startHut = _searchStartHut;
+    if (startHut == null || startHut.isEmpty) {
+      setState(() => _searchError = 'Select a starting hut first.');
+      return;
+    }
+    setState(() {
+      _searching = true;
+      _searchError = null;
+      _selectedItinerary = null;
+    });
+    try {
+      final response = await _api.searchItineraries(
+        startHut: startHut,
+        days: _parseInt(_daysCtrl, 3).clamp(2, 10),
+        minDurationH: _parseDouble(_minHoursCtrl, 2),
+        maxDurationH: _parseDouble(_maxHoursCtrl, 14),
+        minElevationChangeM: _parseDouble(_minElevCtrl, 0),
+        maxElevationChangeM: _parseDouble(_maxElevCtrl, 5000),
+        limit: 50,
+        includeGeometry: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _itineraries = response.itineraries;
+        _selectedItinerary =
+            response.itineraries.isNotEmpty ? response.itineraries.first : null;
+        _searching = false;
+      });
+      if (_selectedItinerary != null) {
+        final pts = _collectLegBounds(_selectedItinerary!.legs);
+        _fitPoints(pts);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searchError = e.toString();
+        _searching = false;
+      });
+    }
+  }
+
+  void _resetSearch() {
+    setState(() {
+      _searchStartHut = null;
+      _itineraries = const [];
+      _selectedItinerary = null;
+      _searchError = null;
+      _daysCtrl.text = '3';
+      _minHoursCtrl.text = '4';
+      _maxHoursCtrl.text = '8';
+      _minElevCtrl.text = '0';
+      _maxElevCtrl.text = '2400';
+    });
+    try {
+      _mapController.move(_swissCenter, 8.2);
+    } catch (_) {}
+  }
+
+  List<LatLng> _collectLegBounds(Iterable<RouteLeg> legs) {
+    final pts = <LatLng>[];
+    for (final leg in legs) {
+      pts.addAll(leg.decodePoints());
+      if (leg.startPoint != null) pts.add(leg.startPoint!);
+      if (leg.endPoint != null) pts.add(leg.endPoint!);
+    }
+    return pts;
+  }
+
+  void _fitCurrentTripAndOptions() {
+    final pts = <LatLng>[];
+    if (_tripHuts.isNotEmpty) {
+      final startMarker = _hutsByName[_tripHuts.first];
+      if (startMarker != null) pts.add(startMarker.point);
+    }
+    if (_arrivalLeg != null) pts.addAll(_collectLegBounds([_arrivalLeg!]));
+    pts.addAll(_collectLegBounds(_tripLegs));
+    if (_departureLeg != null) {
+      pts.addAll(_collectLegBounds([_departureLeg!]));
+    } else {
+      pts.addAll(_collectLegBounds(_nextHuts));
+    }
+    _fitPoints(pts);
+  }
+
+  void _onMarkerTap(HutMarker marker) {
+    if (_mode == PlanningMode.builder && _tripHuts.isNotEmpty) {
+      if (_isTripFinished) return;
+      final match = _nextHuts.where((n) => n.destinationHut == marker.hut);
+      if (match.isNotEmpty) {
+        _addNextHut(match.first);
+        return;
+      }
+      return;
+    }
+    _selectStartHut(marker.hut);
+  }
+
+  void _centerOnHut(String hutName, {double zoom = 11}) {
+    final marker = _hutsByName[hutName];
+    if (marker == null) return;
+    try {
+      _mapController.move(marker.point, zoom);
+    } catch (_) {}
+  }
+
+  void _fitPoints(List<LatLng> points) {
+    if (points.isEmpty) return;
+    try {
+      if (points.length == 1) {
+        _mapController.move(points.first, 12.0);
+        return;
+      }
+      final bounds = LatLngBounds.fromPoints(points);
+      if (bounds.north == bounds.south && bounds.east == bounds.west) {
+        _mapController.move(points.first, 12.0);
+        return;
+      }
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: bounds,
+          padding: const EdgeInsets.all(48),
+          maxZoom: 13.0,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  void _handlePointerScale(PointerScaleEvent event) {
+    try {
+      final camera = _mapController.camera;
+      final minZoom = 6.5;
+      final maxZoom = 17.5;
+      final zoomDelta = math.log(event.scale) / math.ln2;
+      final newZoom = (camera.zoom + zoomDelta).clamp(minZoom, maxZoom);
+      if (newZoom == camera.zoom) return;
+      final newCenter =
+          camera.focusedZoomCenter(event.localPosition, newZoom);
+      _mapController.move(newCenter, newZoom);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.terrain_rounded,
+                color: scheme.onPrimaryContainer,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ViaMontana',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  'Find your way through the Alps.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: _language,
+              borderRadius: BorderRadius.circular(12),
+              items: _languages
+                  .map(
+                    (code) => DropdownMenuItem(
+                      value: code,
+                      child: Text(
+                        code,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) setState(() => _language = value);
+              },
+            ),
+          ),
+          IconButton(
+            tooltip: widget.isDarkMode ? 'Light mode' : 'Dark mode',
+            icon: Icon(
+              widget.isDarkMode
+                  ? Icons.light_mode_rounded
+                  : Icons.dark_mode_rounded,
+            ),
+            onPressed: widget.onToggleTheme,
+          ),
+          IconButton(
+            tooltip: 'About ViaMontana',
+            icon: const Icon(Icons.info_outline_rounded),
+            onPressed: () {
+              showAboutDialog(
+                context: context,
+                applicationName: 'ViaMontana',
+                applicationVersion: '0.1.0',
+                applicationIcon: Icon(
+                  Icons.terrain_rounded,
+                  size: 36,
+                  color: scheme.primary,
+                ),
+                children: const [
+                  Text(
+                    'Hut-to-hut Alpine hiking planner built with Flutter '
+                    'Material Design 3 and powered by swisstopo trail data.',
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_language != 'EN')
+            MaterialBanner(
+              content: const Text(
+                'Translations are coming soon. The interface is currently in English.',
+              ),
+              leading: const Icon(Icons.translate_rounded),
+              actions: [
+                TextButton(
+                  onPressed: () => setState(() => _language = 'EN'),
+                  child: const Text('Switch to EN'),
+                ),
+              ],
+            ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 840;
+                if (isWide) {
+                  return Row(
+                    children: [
+                      SizedBox(
+                        width: 400,
+                        child: Material(
+                          color: scheme.surface,
+                          elevation: 0,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              border: Border(
+                                right: BorderSide(color: scheme.outlineVariant),
+                              ),
+                            ),
+                            child: _buildPanelContent(),
+                          ),
+                        ),
+                      ),
+                      Expanded(child: _buildMap()),
+                    ],
+                  );
+                }
+
+                return Stack(
+                  children: [
+                    Positioned.fill(child: _buildMap()),
+                    DraggableScrollableSheet(
+                      initialChildSize: 0.42,
+                      minChildSize: 0.16,
+                      maxChildSize: 0.88,
+                      builder: (context, scrollController) {
+                        return Material(
+                          color: scheme.surface,
+                          elevation: 6,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(24),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(top: 10, bottom: 4),
+                                child: Container(
+                                  width: 36,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: scheme.outlineVariant,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: _buildPanelContent(
+                                  scrollController: scrollController,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMap() {
+    final scheme = Theme.of(context).colorScheme;
+    final tripPolylines = <Polyline>[];
+    final candidatePolylines = <Polyline<NextHut>>[];
+    final gapPolylines = <Polyline>[];
+    final ptStopMarkers = <Marker>[];
+
+    void addAccessConnectors(RouteLeg leg, Color stopColor) {
+      final pts = leg.decodePoints();
+      if (pts.isEmpty) return;
+      if (leg.startPoint != null) {
+        gapPolylines.add(
+          Polyline(
+            points: [leg.startPoint!, pts.first],
+            color: const Color(0xFF666666),
+            strokeWidth: 2.0,
+            pattern: StrokePattern.dashed(segments: const [4, 6]),
+          ),
+        );
+      }
+      if (leg.endPoint != null) {
+        gapPolylines.add(
+          Polyline(
+            points: [pts.last, leg.endPoint!],
+            color: const Color(0xFF666666),
+            strokeWidth: 2.0,
+            pattern: StrokePattern.dashed(segments: const [4, 6]),
+          ),
+        );
+      }
+      final stopPoint = leg.kind == 'arrival' ? leg.startPoint : leg.endPoint;
+      final stopName =
+          leg.kind == 'arrival' ? leg.startHut : leg.destinationHut;
+      if (stopPoint != null) {
+        ptStopMarkers.add(
+          Marker(
+            point: stopPoint,
+            width: 30,
+            height: 30,
+            child: PtStopMarkerWidget(name: stopName, color: stopColor),
+          ),
+        );
+      }
+    }
+
+    if (_mode == PlanningMode.builder) {
+      if (_arrivalLeg != null) {
+        final pts = _arrivalLeg!.decodePoints();
+        if (pts.length >= 2) {
+          tripPolylines.add(
+            Polyline(
+              points: pts,
+              color: _tripColor,
+              strokeWidth: 5.0,
+              borderColor: Colors.white.withValues(alpha: 0.9),
+              borderStrokeWidth: 2.0,
+            ),
+          );
+        }
+        addAccessConnectors(_arrivalLeg!, _tripColor);
+      }
+
+      for (final leg in _tripLegs) {
+        final pts = leg.decodePoints();
+        if (pts.length >= 2) {
+          tripPolylines.add(
+            Polyline(
+              points: pts,
+              color: _tripColor,
+              strokeWidth: 5.0,
+              borderColor: Colors.white.withValues(alpha: 0.9),
+              borderStrokeWidth: 2.0,
+            ),
+          );
+        }
+      }
+
+      if (_departureLeg != null) {
+        final pts = _departureLeg!.decodePoints();
+        if (pts.length >= 2) {
+          tripPolylines.add(
+            Polyline(
+              points: pts,
+              color: _tripColor,
+              strokeWidth: 5.0,
+              borderColor: Colors.white.withValues(alpha: 0.9),
+              borderStrokeWidth: 2.0,
+            ),
+          );
+        }
+        addAccessConnectors(_departureLeg!, _tripColor);
+      } else {
+        for (final next in _nextHuts) {
+          final pts = next.decodePoints();
+          if (pts.length < 2) continue;
+          final isPreview =
+              _previewNextHut?.destinationHut == next.destinationHut;
+          final color = _colorForOption(next);
+          candidatePolylines.add(
+            Polyline<NextHut>(
+              points: pts,
+              color: isPreview ? color : color.withValues(alpha: 0.88),
+              strokeWidth: isPreview ? 6.5 : 4.0,
+              borderColor: Colors.white.withValues(alpha: 0.9),
+              borderStrokeWidth: isPreview ? 2.5 : 1.5,
+              pattern: next.isSuggestion
+                  ? StrokePattern.dashed(segments: const [8, 6])
+                  : const StrokePattern.solid(),
+              hitValue: next,
+            ),
+          );
+        }
+      }
+    } else if (_selectedItinerary != null) {
+      for (var i = 0; i < _selectedItinerary!.legs.length; i++) {
+        final leg = _selectedItinerary!.legs[i];
+        final color = _searchRouteColors[i % _searchRouteColors.length];
+        final pts = leg.decodePoints();
+        if (pts.length >= 2) {
+          tripPolylines.add(
+            Polyline(
+              points: pts,
+              color: color,
+              strokeWidth: 5.0,
+              borderColor: Colors.white.withValues(alpha: 0.9),
+              borderStrokeWidth: 2.0,
+              pattern: (leg.kind == 'arrival' || leg.kind == 'departure')
+                  ? StrokePattern.dashed(segments: const [8, 6])
+                  : const StrokePattern.solid(),
+            ),
+          );
+        }
+        if (leg.kind == 'arrival' || leg.kind == 'departure') {
+          addAccessConnectors(leg, color);
+        }
+      }
+    }
+
+    final hideDefaultHuts =
+        _mode == PlanningMode.builder && _tripHuts.isNotEmpty;
+    final candidateMap = _mode == PlanningMode.builder && !_isTripFinished
+        ? {for (final n in _nextHuts) n.destinationHut: n}
+        : const <String, NextHut>{};
+    final tripList = _mode == PlanningMode.builder
+        ? _tripHuts
+        : (_selectedItinerary?.huts ?? const <String>[]);
+
+    final defaultMarkers = <Marker>[];
+    final highlightedMarkers = <Marker>[];
+
+    for (final hut in _huts) {
+      final tripIndex = tripList.indexOf(hut.hut);
+      final isActive = (_mode == PlanningMode.builder &&
+              _tripHuts.isNotEmpty &&
+              _tripHuts.last == hut.hut) ||
+          (_mode == PlanningMode.search && _searchStartHut == hut.hut);
+      final isInTrip = tripIndex != -1;
+      final candidateLeg = candidateMap[hut.hut];
+      final isCandidate = candidateLeg != null;
+      final hasAccess = _accessHuts.contains(hut.hut);
+
+      if (hideDefaultHuts && !isActive && !isInTrip && !isCandidate) {
+        continue;
+      }
+
+      final state = isActive
+          ? HutMarkerState.active
+          : isInTrip
+              ? HutMarkerState.inTrip
+              : isCandidate
+                  ? HutMarkerState.candidate
+                  : hasAccess
+                      ? HutMarkerState.hasAccess
+                      : HutMarkerState.defaultHut;
+
+      final size = switch (state) {
+        HutMarkerState.active => 42.0,
+        HutMarkerState.inTrip => 38.0,
+        HutMarkerState.candidate => 34.0,
+        HutMarkerState.hasAccess => 24.0,
+        HutMarkerState.defaultHut => 20.0,
+      };
+
+      final marker = Marker(
+        point: hut.point,
+        width: size,
+        height: size,
+        child: HutMarkerWidget(
+          name: isCandidate
+              ? '${hut.hut} · ${formatDuration(candidateLeg.durationH)} (${candidateLeg.distanceKm.toStringAsFixed(1)} km)'
+              : hut.hut,
+          state: state,
+          badgeNumber: isInTrip ? tripIndex + 1 : null,
+          accentColor: isCandidate ? _colorForOption(candidateLeg) : null,
+          onTap: () => _onMarkerTap(hut),
+        ),
+      );
+
+      if (state == HutMarkerState.active ||
+          state == HutMarkerState.inTrip ||
+          state == HutMarkerState.candidate) {
+        highlightedMarkers.add(marker);
+      } else {
+        defaultMarkers.add(marker);
+      }
+    }
+
+    return LayoutBuilder(
+      builder: (context, mapConstraints) {
+        return Stack(
+          children: [
+            Listener(
+              onPointerSignal: (signal) {
+                if (signal is PointerScaleEvent) {
+                  _handlePointerScale(signal);
+                }
+              },
+              child: MouseRegion(
+                cursor: _hoveredNextHut != null
+                    ? SystemMouseCursors.click
+                    : SystemMouseCursors.basic,
+                onHover: (event) {
+                  if (_hoveredNextHut != null) {
+                    setState(() => _hoverPosition = event.localPosition);
+                  } else {
+                    _hoverPosition = event.localPosition;
+                  }
+                },
+                onExit: (_) {
+                  if (_hoveredNextHut != null || _hoverPosition != null) {
+                    setState(() {
+                      _hoveredNextHut = null;
+                      _previewNextHut = null;
+                      _hoverPosition = null;
+                    });
+                  }
+                },
+                child: FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: _swissCenter,
+                    initialZoom: 8.2,
+                    minZoom: 6.5,
+                    maxZoom: 17.5,
+                    onTap: _onMapTap,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.all,
+                      scrollZoomOptions:
+                          ScrollZoomOptions.snap(zoomRate: 1 / 120),
+                    ),
+                  ),
+                  children: [
+                    if (_mapSource == MapSource.osm)
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'ch.viamontana.app',
+                        keepBuffer: 2,
+                      )
+                    else ...[
+                      TileLayer(
+                        urlTemplate:
+                            'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg',
+                        userAgentPackageName: 'ch.viamontana.app',
+                        keepBuffer: 2,
+                      ),
+                      TileLayer(
+                        urlTemplate:
+                            'https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'ch.viamontana.app',
+                        keepBuffer: 2,
+                      ),
+                    ],
+                    PolylineLayer(polylines: gapPolylines),
+                    PolylineLayer<NextHut>(
+                      polylines: candidatePolylines,
+                      hitNotifier: _candidateHitNotifier,
+                      minimumHitbox: 12,
+                    ),
+                    PolylineLayer(polylines: tripPolylines),
+                    if (defaultMarkers.isNotEmpty)
+                      MarkerLayer(markers: defaultMarkers),
+                    if (ptStopMarkers.isNotEmpty)
+                      MarkerLayer(markers: ptStopMarkers),
+                    if (highlightedMarkers.isNotEmpty)
+                      MarkerLayer(markers: highlightedMarkers),
+                  ],
+                ),
+              ),
+            ),
+            if (_hoveredNextHut != null && _hoverPosition != null)
+              _buildHoverTooltip(
+                _hoveredNextHut!,
+                _hoverPosition!,
+                mapConstraints.biggest,
+              ),
+        Positioned(
+          top: 12,
+          right: 12,
+          child: Card(
+            elevation: 2,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: SegmentedButton<MapSource>(
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: const [
+                  ButtonSegment(
+                    value: MapSource.osm,
+                    label: Text('OSM'),
+                  ),
+                  ButtonSegment(
+                    value: MapSource.swisstopo,
+                    label: Text('Swisstopo'),
+                  ),
+                ],
+                selected: {_mapSource},
+                onSelectionChanged: (sel) {
+                  setState(() => _mapSource = sel.first);
+                },
+              ),
+            ),
+          ),
+        ),
+        if (_loadingHuts)
+          const Positioned(
+            top: 16,
+            left: 16,
+            child: Card(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 10),
+                    Text('Loading alpine huts…'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Positioned(
+          left: 8,
+          bottom: 8,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: scheme.surface.withValues(alpha: 0.85),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Text(
+                _mapSource == MapSource.osm
+                    ? '© OpenStreetMap contributors'
+                    : '© swisstopo',
+                style: const TextStyle(fontSize: 10),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 24,
+          child: Column(
+            children: [
+              FloatingActionButton.small(
+                heroTag: 'zoom-in',
+                onPressed: () => _mapController.move(
+                  _mapController.camera.center,
+                  (_mapController.camera.zoom + 1).clamp(6.5, 17.5),
+                ),
+                child: const Icon(Icons.add_rounded),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'zoom-out',
+                onPressed: () => _mapController.move(
+                  _mapController.camera.center,
+                  (_mapController.camera.zoom - 1).clamp(6.5, 17.5),
+                ),
+                child: const Icon(Icons.remove_rounded),
+              ),
+              const SizedBox(height: 8),
+              FloatingActionButton.small(
+                heroTag: 'recenter',
+                tooltip: 'Reset view',
+                onPressed: () => _mapController.move(_swissCenter, 8.2),
+                child: const Icon(Icons.my_location_rounded),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+      },
+    );
+  }
+
+  Widget _buildHoverTooltip(NextHut leg, Offset pointer, Size mapSize) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = _colorForOption(leg);
+    const maxWidth = 250.0;
+    const estHeight = 112.0;
+    final left = (pointer.dx + 14).clamp(8.0, (mapSize.width - maxWidth - 8).clamp(8.0, double.infinity));
+    final top = (pointer.dy - estHeight - 10) < 8
+        ? (pointer.dy + 16).clamp(8.0, (mapSize.height - estHeight - 8).clamp(8.0, double.infinity))
+        : pointer.dy - estHeight - 10;
+
+    return Positioned(
+      left: left,
+      top: top,
+      child: IgnorePointer(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: maxWidth),
+          child: Card(
+            elevation: 6,
+            color: scheme.surfaceContainerHigh.withValues(alpha: 0.96),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          leg.destinationHut,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Duration: ${formatDuration(leg.durationH)} · ${leg.distanceKm.toStringAsFixed(1)} km',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Elevation: ↑ ${leg.ascentM.round()} m  ↓ ${leg.descentM.round()} m',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    leg.isSuggestion
+                        ? '${leg.maxHikingCategory} · Outside limits'
+                        : leg.maxHikingCategory,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.primary,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Click to add this hike',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPanelContent({ScrollController? scrollController}) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: SegmentedButton<PlanningMode>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: PlanningMode.builder,
+                icon: Icon(Icons.route_rounded, size: 18),
+                label: Text('Build a trip'),
+              ),
+              ButtonSegment(
+                value: PlanningMode.search,
+                icon: Icon(Icons.search_rounded, size: 18),
+                label: Text('Find itineraries'),
+              ),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (selection) {
+              setState(() => _mode = selection.first);
+            },
+          ),
+        ),
+        if (_loadError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Card(
+              color: scheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline, color: scheme.onErrorContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Could not connect to API: $_loadError',
+                        style: TextStyle(color: scheme.onErrorContainer),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _loadInitialData,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Expanded(
+          child: ListView(
+            controller: scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            children: _mode == PlanningMode.builder
+                ? _buildTripBuilderBody()
+                : _buildSearchBody(),
+          ),
+        ),
+        if (_mode == PlanningMode.builder && _tripHuts.isNotEmpty)
+          _buildPinnedTripActions(),
+      ],
+    );
+  }
+
+  Widget _buildHutAutocomplete({
+    required String label,
+    required String? initialValue,
+    required ValueChanged<String> onSelected,
+  }) {
+    return Autocomplete<String>(
+      key: ValueKey('${_mode.name}-$initialValue'),
+      initialValue: TextEditingValue(text: initialValue ?? ''),
+      optionsBuilder: (textEditingValue) {
+        final query = textEditingValue.text.trim().toLowerCase();
+        if (query.isEmpty) return _hutNames.take(25);
+        return _hutNames
+            .where((name) => name.toLowerCase().contains(query))
+            .take(25);
+      },
+      onSelected: onSelected,
+      fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+        return TextField(
+          controller: controller,
+          focusNode: focusNode,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: 'Search for a mountain hut',
+            prefixIcon: const Icon(Icons.cabin_rounded, size: 18),
+          ),
+          onSubmitted: (value) {
+            final query = value.trim().toLowerCase();
+            final exact = _hutNames.where((n) => n.toLowerCase() == query);
+            if (exact.isNotEmpty) {
+              onSelected(exact.first);
+            } else {
+              onFieldSubmitted();
+            }
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildFiltersGrid({VoidCallback? onSubmitted}) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _minHoursCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Min hours'),
+                onSubmitted: (_) => onSubmitted?.call(),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _maxHoursCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Max hours'),
+                onSubmitted: (_) => onSubmitted?.call(),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _minElevCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Min elev (m)'),
+                onSubmitted: (_) => onSubmitted?.call(),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _maxElevCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Max elev (m)'),
+                onSubmitted: (_) => onSubmitted?.call(),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildTripBuilderBody() {
+    final scheme = Theme.of(context).colorScheme;
+    final includedLegs = <RouteLeg>[
+      ?_arrivalLeg,
+      ..._tripLegs,
+      ?_departureLeg,
+    ];
+    final chain = <String>[
+      if (_arrivalLeg != null) _arrivalLeg!.startHut,
+      ..._tripHuts,
+      if (_departureLeg != null) _departureLeg!.destinationHut,
+    ];
+
+    return [
+      _buildHutAutocomplete(
+        label: 'Starting hut',
+        initialValue: _tripHuts.isNotEmpty ? _tripHuts.first : null,
+        onSelected: _selectStartHut,
+      ),
+      const SizedBox(height: 6),
+      Text(
+        'Or tap any hut symbol on the map.',
+        style: Theme.of(context)
+            .textTheme
+            .bodySmall
+            ?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      const SizedBox(height: 14),
+      _buildFiltersGrid(onSubmitted: _loadNextHuts),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _tripHuts.isEmpty || _isTripFinished
+                ? null
+                : _loadNextHuts,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Update options'),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _resetBuilder,
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+      if (_builderError != null) ...[
+        const SizedBox(height: 8),
+        Card(
+          color: scheme.errorContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Text(
+              _builderError!,
+              style: TextStyle(color: scheme.onErrorContainer, fontSize: 13),
+            ),
+          ),
+        ),
+      ],
+      const SizedBox(height: 16),
+      if (_tripHuts.isEmpty)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Icon(Icons.touch_app_rounded, color: scheme.primary),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Pick a starting hut to automatically start from public '
+                    'transport and explore reachable huts day by day.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        )
+      else ...[
+        // Current / completed trip summary card with expandable leg details
+        Card(
+          color: _isTripFinished
+              ? scheme.primaryContainer.withValues(alpha: 0.55)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      _isTripFinished
+                          ? Icons.flag_rounded
+                          : Icons.hiking_rounded,
+                      size: 18,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _isTripFinished ? 'Your completed trip' : 'Your trip',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  chain.join(' → '),
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
+                if (_arrivalLeg == null &&
+                    _arrivalAttempted &&
+                    !_loadingNextHuts) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Arrival walk unavailable; totals start at the first hut.',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+                if (includedLegs.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Total: ${formatDuration(includedLegs.fold(0, (s, l) => s + l.durationH))} · '
+                    '${includedLegs.fold<double>(0, (s, l) => s + l.distanceKm).toStringAsFixed(1)} km · '
+                    '↑ ${includedLegs.fold<double>(0, (s, l) => s + l.ascentM).round()} m · '
+                    '↓ ${includedLegs.fold<double>(0, (s, l) => s + l.descentM).round()} m',
+                    style: Theme.of(context)
+                        .textTheme
+                        .bodySmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Theme(
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 4),
+                      initiallyExpanded: _detailsExpanded,
+                      onExpansionChanged: (v) => _detailsExpanded = v,
+                      title: const Text(
+                        'Trip details',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      children: [
+                        for (var i = 0; i < includedLegs.length; i++)
+                          _buildTripDetailLegRow(includedLegs[i], i),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (_isTripFinished)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Icon(Icons.check_circle_rounded, color: scheme.primary),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Trip complete. Use Undo below to continue planning.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else ...[
+          Text(
+            'Next hut from ${_tripHuts.last}',
+            style: Theme.of(context)
+                .textTheme
+                .titleSmall
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Click a route on the map or select a hut below. Dashed routes are outside your limits.',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 8),
+          if (_loadingNextHuts || _finishingTrip)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_nextHuts.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'No next hikes available. Undo or finish via public transport.',
+                  style: TextStyle(color: scheme.onSurfaceVariant),
+                ),
+              ),
+            )
+          else
+            ..._nextHuts.map((next) {
+              final color = _colorForOption(next);
+              final isPreview =
+                  _previewNextHut?.destinationHut == next.destinationHut;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  color: isPreview
+                      ? scheme.secondaryContainer.withValues(alpha: 0.65)
+                      : null,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      setState(() => _previewNextHut = next);
+                      _fitPoints(next.decodePoints());
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 12,
+                                height: 12,
+                                margin: const EdgeInsets.only(right: 8),
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  next.destinationHut,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ),
+                              if (next.isSuggestion)
+                                const Chip(
+                                  label: Text(
+                                    'Outside limits',
+                                    style: TextStyle(fontSize: 10),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                '${formatDuration(next.durationH)} · ${next.distanceKm.toStringAsFixed(1)} km',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              Text(
+                                '↑ ${next.ascentM.round()} m · ↓ ${next.descentM.round()} m',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              Text(
+                                next.maxHikingCategory,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: scheme.primary),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton.tonalIcon(
+                              onPressed: () => _addNextHut(next),
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text('Add hike'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ],
+    ];
+  }
+
+  Widget _buildTripDetailLegRow(RouteLeg leg, int index) {
+    final scheme = Theme.of(context).colorScheme;
+    final isArrival = leg == _arrivalLeg;
+    final isDeparture = leg == _departureLeg;
+    final hikeIndex = index + 1 - (_arrivalLeg != null ? 1 : 0);
+    final label = isArrival
+        ? 'Arrival'
+        : isDeparture
+            ? 'Departure'
+            : 'Hike $hikeIndex';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$label: ${leg.startHut} → ${leg.destinationHut}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          Text(
+            '${formatDuration(leg.durationH)} · ${leg.distanceKm.toStringAsFixed(1)} km · '
+            'Ascent ${leg.ascentM.round()} m · Descent ${leg.descentM.round()} m · '
+            '${leg.maxHikingCategory}',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+          if (isArrival || isDeparture)
+            Text(
+              'Computed access walk. Dashed connections to the trail are unverified and excluded from totals.',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(fontSize: 11, color: scheme.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPinnedTripActions() {
+    final scheme = Theme.of(context).colorScheme;
+    final canUndo = (_tripLegs.isNotEmpty || _isTripFinished) && !_finishingTrip;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: Row(
+        children: [
+          OutlinedButton.icon(
+            onPressed: canUndo ? _undoLastStep : null,
+            icon: const Icon(Icons.undo_rounded, size: 18),
+            label: const Text('Undo'),
+          ),
+          const SizedBox(width: 8),
+          if (!_isTripFinished)
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _loadingNextHuts || _finishingTrip
+                    ? null
+                    : _finishViaPublicTransport,
+                icon: _finishingTrip
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.directions_transit_rounded, size: 18),
+                label: const Text(
+                  'Finish via public transport',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            )
+          else
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: _resetBuilder,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Start a new trip'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildSearchBody() {
+    final scheme = Theme.of(context).colorScheme;
+    return [
+      _buildHutAutocomplete(
+        label: 'Starting hut',
+        initialValue: _searchStartHut,
+        onSelected: _selectStartHut,
+      ),
+      const SizedBox(height: 10),
+      TextField(
+        controller: _daysCtrl,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: 'Hiking days (2–10)',
+          prefixIcon: Icon(Icons.calendar_today_rounded, size: 18),
+        ),
+      ),
+      const SizedBox(height: 10),
+      _buildFiltersGrid(onSubmitted: _runSearch),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          FilledButton.icon(
+            onPressed: _searching ? null : _runSearch,
+            icon: _searching
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.search_rounded, size: 18),
+            label: const Text('Search routes'),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _resetSearch,
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+      if (_searchError != null) ...[
+        const SizedBox(height: 8),
+        Text(_searchError!, style: TextStyle(color: scheme.error)),
+      ],
+      const SizedBox(height: 16),
+      if (_itineraries.isNotEmpty) ...[
+        Text(
+          '${_itineraries.length} option${_itineraries.length == 1 ? '' : 's'}',
+          style: Theme.of(context)
+              .textTheme
+              .titleSmall
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        ..._itineraries.asMap().entries.map((entry) {
+          final index = entry.key;
+          final itinerary = entry.value;
+          final isSelected = _selectedItinerary == itinerary;
+          final chain = [
+            itinerary.legs.first.startHut,
+            ...itinerary.legs.map((l) => l.destinationHut),
+          ].join(' → ');
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Card(
+              color: isSelected
+                  ? scheme.primaryContainer.withValues(alpha: 0.65)
+                  : null,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () {
+                  setState(() => _selectedItinerary = itinerary);
+                  _fitPoints(_collectLegBounds(itinerary.legs));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Option ${index + 1}',
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelLarge
+                            ?.copyWith(color: scheme.primary),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        chain,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${itinerary.days} days · ${formatDuration(itinerary.totalDurationH)} · '
+                        '${itinerary.totalDistanceKm.toStringAsFixed(1)} km · '
+                        '↑ ${itinerary.totalAscentM.round()} m · ↓ ${itinerary.totalDescentM.round()} m',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        itinerary.maxHikingCategory,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(color: scheme.primary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    ];
+  }
+}

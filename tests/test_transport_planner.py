@@ -136,6 +136,36 @@ def test_category_filter_excludes_harder_legs(planner_data):
     assert app.search_routes("A", 3, max_category="Bergwanderweg").result_count == 1
 
 
+def test_category_filter_excludes_harder_arrival_and_departure_legs(planner_data):
+    with sqlite3.connect(planner_data) as connection:
+        connection.execute(
+            """
+            UPDATE access_routes
+            SET max_category = ?
+            WHERE hut_id = (SELECT id FROM huts WHERE name = 'B')
+            """,
+            (category_code("Alpinwanderweg"),),
+        )
+    # Departure from B is Alpinwanderweg: hidden under Bergwanderweg, shown under Alpinwanderweg
+    assert app.search_routes("A", 3, max_category="Bergwanderweg").result_count == 0
+    assert app.search_routes("A", 3, max_category="Alpinwanderweg").result_count == 1
+    # 2-day trip using only A's Bergwanderweg access still succeeds
+    assert app.search_routes("A", 2, max_category="Bergwanderweg").result_count == 1
+
+    # Now mark A's access as Alpinwanderweg: arrival is excluded under Bergwanderweg
+    with sqlite3.connect(planner_data) as connection:
+        connection.execute(
+            """
+            UPDATE access_routes
+            SET max_category = ?
+            WHERE hut_id = (SELECT id FROM huts WHERE name = 'A')
+            """,
+            (category_code("Alpinwanderweg"),),
+        )
+    assert app.search_routes("A", 2, max_category="Bergwanderweg").result_count == 0
+    assert app.search_routes("A", 2, max_category="Alpinwanderweg").result_count == 1
+
+
 def test_access_below_minimum_does_not_exclude_hut_to_hut_trip(planner_data):
     assert (
         app.search_routes("A", 3, min_duration_h=4, max_duration_h=6, min_elevation_change_m=1050).result_count

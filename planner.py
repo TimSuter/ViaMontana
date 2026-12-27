@@ -522,10 +522,11 @@ def search_itineraries(
         min_elevation_change_m,
         max_elevation_change_m,
     ]
+    max_cat_code = category_code(max_category) if max_category else None
     category_clause = ""
-    if max_category:
+    if max_cat_code is not None:
         category_clause = " AND r.max_category <= ?"
-        params.append(category_code(max_category))
+        params.append(max_cat_code)
 
     with connect_readonly(db_path) as connection:
         route_rows = connection.execute(
@@ -580,7 +581,14 @@ def search_itineraries(
 
         access_by_hut = {str(row["hut_name"]): row for row in access_rows}
         arrival_row = access_by_hut.get(start_hut)
-        arrival = _access_leg_from_row(arrival_row, "arrival", include_geometry=False) if arrival_row else None
+        arrival_allowed = arrival_row is not None and (
+            max_cat_code is None or int(arrival_row["max_category"] or 0) <= max_cat_code
+        )
+        arrival = (
+            _access_leg_from_row(arrival_row, "arrival", include_geometry=False)
+            if arrival_allowed
+            else None
+        )
 
         if arrival is None:
             return SearchResponse(start_hut=start_hut, days=days, result_count=0, itineraries=[])
@@ -620,12 +628,19 @@ def search_itineraries(
             if len(legs) == days - 1:
                 if current_hut not in departures:
                     dep_row = access_by_hut.get(current_hut)
+                    dep_allowed = dep_row is not None and (
+                        max_cat_code is None or int(dep_row["max_category"] or 0) <= max_cat_code
+                    )
                     dep_leg = (
                         _access_leg_from_row(dep_row, "departure", include_geometry=False)
-                        if dep_row
+                        if dep_allowed
                         else None
                     )
-                    dep_geom_id = int(dep_row["geometry_id"]) if dep_row and dep_row["geometry_id"] is not None else None
+                    dep_geom_id = (
+                        int(dep_row["geometry_id"])
+                        if dep_allowed and dep_row["geometry_id"] is not None
+                        else None
+                    )
                     departures[current_hut] = (dep_leg, dep_geom_id) if dep_leg else None
                 dep = departures[current_hut]
                 if dep is not None:

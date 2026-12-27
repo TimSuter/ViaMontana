@@ -1,5 +1,22 @@
 import 'package:latlong2/latlong.dart';
 
+enum HikingDifficulty {
+  wanderweg('Wanderweg', 'Wanderweg', 'T1'),
+  bergwanderweg('Bergwanderweg', 'Bergwanderweg', 'T2–T3'),
+  alpinwanderweg('Alpinwanderweg', 'Alpinwanderweg', 'T4–T6');
+
+  const HikingDifficulty(this.apiValue, this.label, this.sacScale);
+
+  final String apiValue;
+  final String label;
+  final String sacScale;
+}
+
+bool isAlpinwanderweg(String category) => category == 'Alpinwanderweg';
+
+bool isUnverifiedDifficulty(String status) =>
+    status == 'unknown' || status == 'partial';
+
 class HutMarker {
   const HutMarker({
     required this.hut,

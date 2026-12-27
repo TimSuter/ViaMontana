@@ -143,3 +143,33 @@ def test_three_matches_need_no_alternatives(route_database):
     legs = app.next_huts("A", 4, 9, 600, 1100, include_suggestions=True)
     assert [leg.destination_hut for leg in legs] == ["B", "C", "D"]
     assert not any(leg.is_suggestion for leg in legs)
+
+
+def test_next_huts_max_category_filters_alpine_and_keeps_unknown(route_database):
+    with sqlite3.connect(route_database) as connection:
+        connection.execute(
+            """
+            UPDATE routes
+            SET max_category = ?
+            WHERE end_hut_id = (SELECT id FROM huts WHERE name = 'C')
+            """,
+            (category_code("Alpinwanderweg"),),
+        )
+        connection.execute(
+            """
+            UPDATE routes
+            SET max_category = ?, difficulty_status = ?
+            WHERE end_hut_id = (SELECT id FROM huts WHERE name = 'D')
+            """,
+            (category_code("unknown"), difficulty_status_code("unknown")),
+        )
+
+    berg_legs = app.next_huts(
+        "A", 4, 9, 600, 1100, max_category="Bergwanderweg", include_suggestions=True
+    )
+    assert [leg.destination_hut for leg in berg_legs] == ["B", "D", "E"]
+
+    alpine_legs = app.next_huts(
+        "A", 4, 9, 600, 1100, max_category="Alpinwanderweg", include_suggestions=True
+    )
+    assert [leg.destination_hut for leg in alpine_legs] == ["B", "C", "D"]

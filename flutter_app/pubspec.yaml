@@ -38,6 +38,7 @@ dependencies:
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
   http: ^1.7.0
+  shared_preferences: ^2.5.3
 
 dev_dependencies:
   flutter_test:

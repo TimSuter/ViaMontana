@@ -4,9 +4,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../widgets/difficulty_widgets.dart';
 import '../widgets/hut_marker_widget.dart';
 
 enum PlanningMode { builder, search }
@@ -50,6 +52,8 @@ class _HomeScreenState extends State<HomeScreen> {
     Color(0xFF2F6F4E),
   ];
   static const List<String> _languages = ['EN', 'DE', 'FR', 'IT'];
+  static const String _alpineDisclaimerPrefKey =
+      'viamontana_alpine_disclaimer_accepted';
 
   late final ViaMontanaApiClient _api;
   late final bool _ownsApi;
@@ -73,6 +77,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final _minElevCtrl = TextEditingController(text: '0');
   final _maxElevCtrl = TextEditingController(text: '2400');
   final _daysCtrl = TextEditingController(text: '3');
+  HikingDifficulty _maxDifficulty = HikingDifficulty.bergwanderweg;
+  bool _alpineDisclaimerAccepted = false;
 
   // Trip builder state
   int _builderRevision = 0;
@@ -107,7 +113,44 @@ class _HomeScreenState extends State<HomeScreen> {
     _ownsApi = widget.apiClient == null;
     _api = widget.apiClient ?? ViaMontanaApiClient();
     _candidateHitNotifier.addListener(_onCandidatePolylineHit);
+    _loadDisclaimerPreference();
     _loadInitialData();
+  }
+
+  Future<void> _loadDisclaimerPreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final accepted = prefs.getBool(_alpineDisclaimerPrefKey) ?? false;
+      if (mounted && accepted != _alpineDisclaimerAccepted) {
+        setState(() => _alpineDisclaimerAccepted = accepted);
+      }
+    } catch (_) {
+      // Fall back to in-memory default if SharedPreferences is unavailable.
+    }
+  }
+
+  Future<void> _onDifficultySelected(HikingDifficulty next) async {
+    if (next == _maxDifficulty) return;
+    if (next == HikingDifficulty.alpinwanderweg && !_alpineDisclaimerAccepted) {
+      final accepted = await showAlpineDisclaimerDialog(context);
+      if (!mounted || !accepted) return;
+      setState(() {
+        _alpineDisclaimerAccepted = true;
+        _maxDifficulty = next;
+      });
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_alpineDisclaimerPrefKey, true);
+      } catch (_) {}
+    } else {
+      setState(() => _maxDifficulty = next);
+    }
+
+    if (_mode == PlanningMode.builder &&
+        _tripHuts.isNotEmpty &&
+        !_isTripFinished) {
+      await _loadNextHuts();
+    }
   }
 
   @override
@@ -268,18 +311,14 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
-      final excluded = _tripHuts.length > 1
-          ? _tripHuts.sublist(0, _tripHuts.length - 1)
-          : const <String>[];
-
       final nextFuture = _api.fetchNextHuts(
         startHut: currentHut,
         minDurationH: minH,
         maxDurationH: maxH,
         minElevationChangeM: minE,
         maxElevationChangeM: maxE,
+        maxCategory: _maxDifficulty.apiValue,
         includeSuggestions: true,
-        excludedHuts: excluded,
       );
 
       RouteLeg? fetchedArrival = _arrivalLeg;
@@ -310,14 +349,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (!mounted || version != _builderRevision) return;
 
-      final prevHut =
-          _tripLegs.isNotEmpty ? _tripLegs.last.startHut : null;
-      final filtered = prevHut == null
-          ? nextResults
-          : nextResults.where((n) => n.destinationHut != prevHut).toList();
-
       setState(() {
-        _nextHuts = filtered;
+        _nextHuts = nextResults;
         _arrivalLeg = fetchedArrival;
         _arrivalAttempted = attemptedArrival;
         _arrivalError = fetchedArrivalError;
@@ -422,6 +455,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _maxHoursCtrl.text = '8';
       _minElevCtrl.text = '0';
       _maxElevCtrl.text = '2400';
+      _maxDifficulty = HikingDifficulty.bergwanderweg;
     });
     try {
       _mapController.move(_swissCenter, 8.2);
@@ -447,6 +481,7 @@ class _HomeScreenState extends State<HomeScreen> {
         maxDurationH: _parseDouble(_maxHoursCtrl, 14),
         minElevationChangeM: _parseDouble(_minElevCtrl, 0),
         maxElevationChangeM: _parseDouble(_maxElevCtrl, 5000),
+        maxCategory: _maxDifficulty.apiValue,
         limit: 50,
         includeGeometry: true,
       );
@@ -481,6 +516,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _maxHoursCtrl.text = '8';
       _minElevCtrl.text = '0';
       _maxElevCtrl.text = '2400';
+      _maxDifficulty = HikingDifficulty.bergwanderweg;
     });
     try {
       _mapController.move(_swissCenter, 8.2);
@@ -906,7 +942,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final highlightedMarkers = <Marker>[];
 
     for (final hut in _huts) {
-      final tripIndex = tripList.indexOf(hut.hut);
+      final tripIndex = tripList.lastIndexOf(hut.hut);
       final isActive = (_mode == PlanningMode.builder &&
               _tripHuts.isNotEmpty &&
               _tripHuts.last == hut.hut) ||
@@ -1223,14 +1259,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     'Elevation: ↑ ${leg.ascentM.round()} m  ↓ ${leg.descentM.round()} m',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    leg.isSuggestion
-                        ? '${leg.maxHikingCategory} · Outside limits'
-                        : leg.maxHikingCategory,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.primary,
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      DifficultyBadge(
+                        category: leg.maxHikingCategory,
+                        difficultyStatus: leg.difficultyStatus,
+                        compact: true,
+                      ),
+                      if (leg.isSuggestion)
+                        Text(
+                          'Outside limits',
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
                         ),
+                    ],
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -1355,7 +1402,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildFiltersGrid({VoidCallback? onSubmitted}) {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
@@ -1401,6 +1450,90 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 2,
+            children: [
+              Text(
+                'Max trail difficulty',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              Text(
+                '${_maxDifficulty.label} (${_maxDifficulty.sacScale})',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<HikingDifficulty>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            segments: [
+              ButtonSegment(
+                value: HikingDifficulty.wanderweg,
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    TrailSignageMarker(
+                      category: 'Wanderweg',
+                      width: 12,
+                      height: 8,
+                    ),
+                    SizedBox(width: 5),
+                    Text('T1'),
+                  ],
+                ),
+              ),
+              ButtonSegment(
+                value: HikingDifficulty.bergwanderweg,
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    TrailSignageMarker(
+                      category: 'Bergwanderweg',
+                      width: 12,
+                      height: 8,
+                    ),
+                    SizedBox(width: 5),
+                    Text('T2–T3'),
+                  ],
+                ),
+              ),
+              ButtonSegment(
+                value: HikingDifficulty.alpinwanderweg,
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    TrailSignageMarker(
+                      category: 'Alpinwanderweg',
+                      width: 12,
+                      height: 8,
+                    ),
+                    SizedBox(width: 5),
+                    Text('T4–T6'),
+                  ],
+                ),
+              ),
+            ],
+            selected: {_maxDifficulty},
+            onSelectionChanged: (sel) => _onDifficultySelected(sel.first),
+          ),
         ),
       ],
     );
@@ -1543,6 +1676,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         .bodySmall
                         ?.copyWith(fontWeight: FontWeight.w600),
                   ),
+                  if (includedLegs
+                      .any((l) => isAlpinwanderweg(l.maxHikingCategory))) ...[
+                    const SizedBox(height: 8),
+                    const AlpineWarningBanner(),
+                  ],
                   const SizedBox(height: 4),
                   Theme(
                     data: Theme.of(context)
@@ -1615,7 +1753,10 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'No next hikes available. Undo or finish via public transport.',
+                  _maxDifficulty != HikingDifficulty.alpinwanderweg
+                      ? 'No next hikes available within ${_maxDifficulty.label} (${_maxDifficulty.sacScale}). '
+                        'Undo, adjust max trail difficulty above, or finish via public transport.'
+                      : 'No next hikes available. Undo or finish via public transport.',
                   style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
               ),
@@ -1686,12 +1827,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 '↑ ${next.ascentM.round()} m · ↓ ${next.descentM.round()} m',
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
-                              Text(
-                                next.maxHikingCategory,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(color: scheme.primary),
+                              DifficultyBadge(
+                                category: next.maxHikingCategory,
+                                difficultyStatus: next.difficultyStatus,
+                                compact: true,
                               ),
                             ],
                           ),
@@ -1738,12 +1877,17 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           Text(
             '${formatDuration(leg.durationH)} · ${leg.distanceKm.toStringAsFixed(1)} km · '
-            'Ascent ${leg.ascentM.round()} m · Descent ${leg.descentM.round()} m · '
-            '${leg.maxHikingCategory}',
+            'Ascent ${leg.ascentM.round()} m · Descent ${leg.descentM.round()} m',
             style: Theme.of(context)
                 .textTheme
                 .bodySmall
                 ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 3),
+          DifficultyBadge(
+            category: leg.maxHikingCategory,
+            difficultyStatus: leg.difficultyStatus,
+            compact: true,
           ),
           if (isArrival || isDeparture)
             Text(
@@ -1905,14 +2049,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         '↑ ${itinerary.totalAscentM.round()} m · ↓ ${itinerary.totalDescentM.round()} m',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        itinerary.maxHikingCategory,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: scheme.primary),
+                      const SizedBox(height: 4),
+                      DifficultyBadge(
+                        category: itinerary.maxHikingCategory,
+                        difficultyStatus: itinerary.difficultyStatus,
+                        compact: true,
                       ),
+                      if (isAlpinwanderweg(itinerary.maxHikingCategory)) ...[
+                        const SizedBox(height: 8),
+                        const AlpineWarningBanner(compact: true),
+                      ],
                     ],
                   ),
                 ),

@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viamontana_app/models/models.dart';
 import 'package:viamontana_app/screens/home_screen.dart';
 import 'package:viamontana_app/services/api_client.dart';
 import 'package:viamontana_app/theme/app_theme.dart';
+import 'package:viamontana_app/widgets/difficulty_widgets.dart';
 
 class _FakeApiClient extends ViaMontanaApiClient {
   _FakeApiClient() : super(baseUrl: 'http://127.0.0.1:8000');
+
+  String? lastNextHutsMaxCategory;
+  String? lastSearchMaxCategory;
+  List<String> lastExcludedHuts = const [];
 
   @override
   Future<List<HutMarker>> fetchHutMarkers() async => const [
@@ -23,6 +29,12 @@ class _FakeApiClient extends ViaMontanaApiClient {
           longitude: 9.224646,
           altitudeM: 2627,
         ),
+        HutMarker(
+          hut: 'Martinsloch Biwak',
+          latitude: 46.91,
+          longitude: 9.21,
+          altitudeM: 2800,
+        ),
       ];
 
   @override
@@ -36,9 +48,12 @@ class _FakeApiClient extends ViaMontanaApiClient {
     double maxDurationH = 14,
     double minElevationChangeM = 0,
     double maxElevationChangeM = 5000,
+    String? maxCategory,
     bool includeSuggestions = true,
     List<String> excludedHuts = const [],
   }) async {
+    lastNextHutsMaxCategory = maxCategory;
+    lastExcludedHuts = excludedHuts;
     if (startHut == 'Segneshütte') {
       return [
         NextHut(
@@ -50,7 +65,39 @@ class _FakeApiClient extends ViaMontanaApiClient {
           descentM: 60,
           elevationChangeM: 640,
           maxHikingCategory: 'Bergwanderweg',
-          difficultyStatus: 'known',
+          difficultyStatus: 'mapped',
+          geometryPolyline:
+              r'yz`}G_skw@OwA{DvDeB_AaT`@eFxBoQh@mC~EiGbFeChH{HnKaNrNuLnIKfBwL}@cOwFcGT{@{AsFoAuG`CmL_DmUzFkK~GAjIjChFgAjA',
+        ),
+        if (maxCategory == 'Alpinwanderweg')
+          NextHut(
+            startHut: 'Segneshütte',
+            destinationHut: 'Martinsloch Biwak',
+            durationH: 5.0,
+            distanceKm: 8.0,
+            ascentM: 900,
+            descentM: 200,
+            elevationChangeM: 1100,
+            maxHikingCategory: 'Alpinwanderweg',
+            difficultyStatus: 'mapped',
+            geometryPolyline:
+                r'yz`}G_skw@OwA{DvDeB_AaT`@eFxBoQh@mC~EiGbFeChH{HnKaNrNuLnIKfBwL}@cOwFcGT{@{AsFoAuG`CmL_DmUzFkK~GAjIjChFgAjA',
+          ),
+      ];
+    }
+    if (startHut == 'Segnespass Mountain Lodge' &&
+        !excludedHuts.contains('Segneshütte')) {
+      return [
+        NextHut(
+          startHut: 'Segnespass Mountain Lodge',
+          destinationHut: 'Segneshütte',
+          durationH: 2.5,
+          distanceKm: 6.2,
+          ascentM: 60,
+          descentM: 580,
+          elevationChangeM: 640,
+          maxHikingCategory: 'Bergwanderweg',
+          difficultyStatus: 'mapped',
           geometryPolyline:
               r'yz`}G_skw@OwA{DvDeB_AaT`@eFxBoQh@mC~EiGbFeChH{HnKaNrNuLnIKfBwL}@cOwFcGT{@{AsFoAuG`CmL_DmUzFkK~GAjIjChFgAjA',
         ),
@@ -186,5 +233,165 @@ void main() {
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(find.text('Your trip'), findsOneWidget);
+  });
+
+  testWidgets('Trip builder allows revisiting previously visited huts', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: fakeApi,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Start at Segneshütte
+    final input = find.byType(TextField).first;
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    // Hike to Segnespass Mountain Lodge
+    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add hike'));
+    await tester.pumpAndSettle();
+
+    // Segneshütte is not excluded and is suggested again for revisiting
+    expect(fakeApi.lastExcludedHuts, isEmpty);
+    expect(find.text('Add hike'), findsOneWidget);
+
+    await tester.tap(find.text('Add hike'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(
+        'Flims Dorf → Segneshütte → Segnespass Mountain Lodge → Segneshütte',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'Alpinwanderweg defaults hidden, requires one-time disclaimer, and shows inline warning',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: fakeApi,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Select starting hut
+    final input = find.byType(TextField).first;
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    // Defaults to Bergwanderweg; Alpinwanderweg candidate is hidden
+    expect(fakeApi.lastNextHutsMaxCategory, 'Bergwanderweg');
+    expect(find.text('Martinsloch Biwak'), findsNothing);
+
+    // Tapping T4–T6 opens the safety disclaimer dialog
+    await tester.tap(find.text('T4–T6'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enable Alpinwanderweg (T4–T6)?'), findsOneWidget);
+    expect(find.textContaining('official route descriptions'), findsOneWidget);
+
+    // Cancelling keeps Bergwanderweg
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastNextHutsMaxCategory, 'Bergwanderweg');
+    expect(find.text('Martinsloch Biwak'), findsNothing);
+
+    // Confirming enables Alpinwanderweg, persists preference, and loads alpine candidate
+    await tester.tap(find.text('T4–T6'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('I understand, enable'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastNextHutsMaxCategory, 'Alpinwanderweg');
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('viamontana_alpine_disclaimer_accepted'), isTrue);
+
+    // Scroll down to reveal the Alpinwanderweg candidate card and add it
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.text('Martinsloch Biwak'), findsOneWidget);
+
+    final addButtons = find.text('Add hike');
+    await tester.ensureVisible(addButtons.last);
+    await tester.pumpAndSettle();
+    await tester.tap(addButtons.last);
+    await tester.pumpAndSettle();
+
+    // Scroll back up to inspect the trip summary card and its inline warning banner
+    await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlpineWarningBanner), findsOneWidget);
+    expect(
+      find.textContaining('Check the official hut route descriptions'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'Persisted disclaimer skips popup on fresh launch while defaulting to Bergwanderweg',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({
+      'viamontana_alpine_disclaimer_accepted': true,
+    });
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: fakeApi,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Still defaults to Bergwanderweg on fresh launch
+    expect(find.text('Bergwanderweg (T2–T3)'), findsOneWidget);
+
+    // Switching to T4–T6 does not show the disclaimer dialog again
+    await tester.tap(find.text('T4–T6'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enable Alpinwanderweg (T4–T6)?'), findsNothing);
+    expect(find.text('Alpinwanderweg (T4–T6)'), findsOneWidget);
   });
 }

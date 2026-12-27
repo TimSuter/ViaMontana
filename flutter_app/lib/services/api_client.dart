@@ -53,6 +53,7 @@ class ViaMontanaApiClient {
     double maxDurationH = 14,
     double minElevationChangeM = 0,
     double maxElevationChangeM = 5000,
+    String? maxCategory,
     bool includeSuggestions = true,
     List<String> excludedHuts = const [],
   }) async {
@@ -62,6 +63,7 @@ class ViaMontanaApiClient {
       'max_duration_h': maxDurationH.toString(),
       'min_elevation_change_m': minElevationChangeM.toString(),
       'max_elevation_change_m': maxElevationChangeM.toString(),
+      'max_category': ?maxCategory,
       'include_suggestions': includeSuggestions.toString(),
       if (excludedHuts.isNotEmpty) 'excluded_huts': excludedHuts,
     };
@@ -92,6 +94,7 @@ class ViaMontanaApiClient {
     double maxDurationH = 14,
     double minElevationChangeM = 0,
     double maxElevationChangeM = 5000,
+    String? maxCategory,
     int limit = 25,
     bool includeGeometry = true,
   }) async {
@@ -103,6 +106,7 @@ class ViaMontanaApiClient {
         'max_duration_h': maxDurationH.toString(),
         'min_elevation_change_m': minElevationChangeM.toString(),
         'max_elevation_change_m': maxElevationChangeM.toString(),
+        'max_category': ?maxCategory,
         'limit': limit.toString(),
         'include_geometry': includeGeometry.toString(),
       }),

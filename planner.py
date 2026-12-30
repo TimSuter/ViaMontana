@@ -26,6 +26,33 @@ MAX_SEARCH_EXPANSIONS = 50_000
 EARTH_RADIUS_KM = 6371.0088
 GEOMETRY_KEY_PRECISION = 5
 
+DEFAULT_FITNESS_LEVEL = 3
+MIN_FITNESS_LEVEL = 1
+MAX_FITNESS_LEVEL = 5
+
+FITNESS_DURATION_MULTIPLIERS: dict[int, float] = {
+    1: 1.30,  # Leisurely (+30% time)
+    2: 1.15,  # Relaxed   (+15% time)
+    3: 1.00,  # Standard  (Swiss signpost baseline)
+    4: 0.85,  # Fit       (-15% time)
+    5: 0.75,  # Fast      (-25% time)
+}
+
+
+def fitness_duration_multiplier(fitness_level: int = DEFAULT_FITNESS_LEVEL) -> float:
+    try:
+        return FITNESS_DURATION_MULTIPLIERS[fitness_level]
+    except KeyError as error:
+        raise ValueError(
+            f"fitness_level must be between {MIN_FITNESS_LEVEL} and {MAX_FITNESS_LEVEL}."
+        ) from error
+
+
+def scale_duration_h(
+    duration_h: float, fitness_level: int = DEFAULT_FITNESS_LEVEL
+) -> float:
+    return round(float(duration_h) * fitness_duration_multiplier(fitness_level), 3)
+
 HIKING_CATEGORY_RANK = {
     "unknown": 0,
     "Wanderweg": 1,
@@ -185,7 +212,11 @@ def _combined_difficulty_status(statuses: list[str]) -> str:
     return "unknown"
 
 
-def _route_leg_from_row(row: sqlite3.Row, include_geometry: bool) -> RouteLeg:
+def _route_leg_from_row(
+    row: sqlite3.Row,
+    include_geometry: bool,
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
+) -> RouteLeg:
     geom_wkt: str | None = None
     geom_poly: str | None = None
     if include_geometry and row["geometry_data"] is not None:
@@ -195,7 +226,7 @@ def _route_leg_from_row(row: sqlite3.Row, include_geometry: bool) -> RouteLeg:
     return RouteLeg(
         start_hut=str(row["start_hut"]),
         destination_hut=str(row["destination_hut"]),
-        duration_h=float(row["duration_h"]),
+        duration_h=scale_duration_h(float(row["duration_h"]), fitness_level),
         distance_km=float(row["distance_km"]),
         ascent_m=ascent_m,
         descent_m=descent_m,
@@ -249,7 +280,12 @@ def list_access_huts(db_path: Path) -> list[str]:
     return [str(row["name"]) for row in rows]
 
 
-def get_access_route_dict(db_path: Path, hut: str) -> dict | None:
+def get_access_route_dict(
+    db_path: Path,
+    hut: str,
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
+) -> dict | None:
+    fitness_duration_multiplier(fitness_level)
     with connect_readonly(db_path) as connection:
         row = connection.execute(
             """
@@ -285,6 +321,16 @@ def get_access_route_dict(db_path: Path, hut: str) -> dict | None:
     geom_poly: str | None = None
     if row["geometry_data"] is not None:
         geom_wkt, geom_poly = decode_geometry(row["geometry_data"], is_reversed=False)
+    arrival_h = (
+        scale_duration_h(row["arrival_duration_h"], fitness_level)
+        if row["arrival_duration_h"] is not None
+        else None
+    )
+    departure_h = (
+        scale_duration_h(row["departure_duration_h"], fitness_level)
+        if row["departure_duration_h"] is not None
+        else None
+    )
     return {
         "hut_name": row["hut_name"],
         "hut_latitude": row["hut_latitude"],
@@ -293,8 +339,8 @@ def get_access_route_dict(db_path: Path, hut: str) -> dict | None:
         "pt_stop_latitude": row["pt_stop_latitude"],
         "pt_stop_longitude": row["pt_stop_longitude"],
         "candidate_status": access_status_label(row["status"]),
-        "duration_h": row["arrival_duration_h"],
-        "exit_duration_h": row["departure_duration_h"],
+        "duration_h": arrival_h,
+        "exit_duration_h": departure_h,
         "distance_km": row["distance_km"],
         "ascent_m": row["ascent_m"],
         "descent_m": row["descent_m"],
@@ -311,6 +357,7 @@ def _access_leg_from_row(
     row: sqlite3.Row,
     direction: Literal["arrival", "departure"],
     include_geometry: bool = True,
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
 ) -> RouteLeg | None:
     if row["geometry_data"] is None:
         return None
@@ -336,7 +383,7 @@ def _access_leg_from_row(
         destination_hut=str(row["pt_stop_name"] if departing else row["hut_name"]),
         start_point=hut_point if departing else stop_point,
         end_point=stop_point if departing else hut_point,
-        duration_h=float(duration),
+        duration_h=scale_duration_h(float(duration), fitness_level),
         distance_km=float(row["distance_km"]),
         ascent_m=ascent_m,
         descent_m=descent_m,
@@ -352,7 +399,9 @@ def get_access_leg(
     db_path: Path,
     hut: str,
     direction: Literal["arrival", "departure"],
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
 ) -> RouteLeg | None:
+    fitness_duration_multiplier(fitness_level)
     with connect_readonly(db_path) as connection:
         row = connection.execute(
             """
@@ -381,10 +430,18 @@ def get_access_leg(
         ).fetchone()
     if row is None:
         return None
-    return _access_leg_from_row(row, direction, include_geometry=True)
+    return _access_leg_from_row(
+        row, direction, include_geometry=True, fitness_level=fitness_level
+    )
 
 
-def get_route(db_path: Path, start_hut: str, destination_hut: str) -> RouteLeg | None:
+def get_route(
+    db_path: Path,
+    start_hut: str,
+    destination_hut: str,
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
+) -> RouteLeg | None:
+    fitness_duration_multiplier(fitness_level)
     with connect_readonly(db_path) as connection:
         row = connection.execute(
             """
@@ -410,7 +467,7 @@ def get_route(db_path: Path, start_hut: str, destination_hut: str) -> RouteLeg |
         ).fetchone()
     if row is None:
         return None
-    return _route_leg_from_row(row, include_geometry=True)
+    return _route_leg_from_row(row, include_geometry=True, fitness_level=fitness_level)
 
 
 def get_next_huts(
@@ -423,7 +480,9 @@ def get_next_huts(
     max_category: str | None = None,
     include_suggestions: bool = False,
     excluded_huts: list[str] | None = None,
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
 ) -> list[NextHut]:
+    fitness_duration_multiplier(fitness_level)
     max_cat_code = category_code(max_category) if max_category else None
     with connect_readonly(db_path) as connection:
         rows = connection.execute(
@@ -463,7 +522,11 @@ def get_next_huts(
             continue
         if max_cat_code is not None and int(row["max_category"]) > max_cat_code:
             continue
-        leg = NextHut(**_route_leg_from_row(row, include_geometry=True).model_dump())
+        leg = NextHut(
+            **_route_leg_from_row(
+                row, include_geometry=True, fitness_level=fitness_level
+            ).model_dump()
+        )
         score = deviation(leg.duration_h, min_duration_h, max_duration_h, 1) + deviation(
             leg.elevation_change_m, min_elevation_change_m, max_elevation_change_m, 100
         )
@@ -514,11 +577,15 @@ def search_itineraries(
     max_category: str | None = None,
     limit: int = DEFAULT_RESULT_LIMIT,
     include_geometry: bool = False,
+    fitness_level: int = DEFAULT_FITNESS_LEVEL,
 ) -> SearchResponse:
     """Search multiday itineraries without loading full geometry blobs until ranking."""
+    multiplier = fitness_duration_multiplier(fitness_level)
+    raw_min_duration_h = max(0.0, min_duration_h / multiplier - 1e-6)
+    raw_max_duration_h = max_duration_h / multiplier + 1e-6
     params: list[object] = [
-        min_duration_h,
-        max_duration_h,
+        raw_min_duration_h,
+        raw_max_duration_h,
         min_elevation_change_m,
         max_elevation_change_m,
     ]
@@ -585,7 +652,12 @@ def search_itineraries(
             max_cat_code is None or int(arrival_row["max_category"] or 0) <= max_cat_code
         )
         arrival = (
-            _access_leg_from_row(arrival_row, "arrival", include_geometry=False)
+            _access_leg_from_row(
+                arrival_row,
+                "arrival",
+                include_geometry=False,
+                fitness_level=fitness_level,
+            )
             if arrival_allowed
             else None
         )
@@ -595,10 +667,13 @@ def search_itineraries(
 
         adjacency: dict[str, list[tuple[RouteLeg, int, bool]]] = {}
         for row in route_rows:
+            scaled_duration_h = scale_duration_h(float(row["duration_h"]), fitness_level)
+            if not (min_duration_h <= scaled_duration_h <= max_duration_h):
+                continue
             leg = RouteLeg(
                 start_hut=str(row["start_hut"]),
                 destination_hut=str(row["destination_hut"]),
-                duration_h=float(row["duration_h"]),
+                duration_h=scaled_duration_h,
                 distance_km=float(row["distance_km"]),
                 ascent_m=float(row["ascent_m"]),
                 descent_m=float(row["descent_m"]),
@@ -632,7 +707,12 @@ def search_itineraries(
                         max_cat_code is None or int(dep_row["max_category"] or 0) <= max_cat_code
                     )
                     dep_leg = (
-                        _access_leg_from_row(dep_row, "departure", include_geometry=False)
+                        _access_leg_from_row(
+                            dep_row,
+                            "departure",
+                            include_geometry=False,
+                            fitness_level=fitness_level,
+                        )
                         if dep_allowed
                         else None
                     )

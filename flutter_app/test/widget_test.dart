@@ -17,6 +17,9 @@ class _FakeApiClient extends ViaMontanaApiClient {
 
   String? lastNextHutsMaxCategory;
   String? lastSearchMaxCategory;
+  FitnessLevel? lastNextHutsFitnessLevel;
+  FitnessLevel? lastAccessFitnessLevel;
+  FitnessLevel? lastSearchFitnessLevel;
   List<String> lastExcludedHuts = const [];
   bool failInitialLoadOnce = false;
 
@@ -62,15 +65,19 @@ class _FakeApiClient extends ViaMontanaApiClient {
     String? maxCategory,
     bool includeSuggestions = true,
     List<String> excludedHuts = const [],
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
   }) async {
     lastNextHutsMaxCategory = maxCategory;
+    lastNextHutsFitnessLevel = fitnessLevel;
     lastExcludedHuts = excludedHuts;
+    final m = fitnessLevel.durationMultiplier;
     if (startHut == 'Segneshütte') {
       return [
         NextHut(
           startHut: 'Segneshütte',
           destinationHut: 'Segnespass Mountain Lodge',
-          durationH: 3.5,
+          durationH: 3.5 * m,
+          baseDurationH: 3.5,
           distanceKm: 6.2,
           ascentM: 580,
           descentM: 60,
@@ -84,7 +91,8 @@ class _FakeApiClient extends ViaMontanaApiClient {
           NextHut(
             startHut: 'Segneshütte',
             destinationHut: 'Martinsloch Biwak',
-            durationH: 5.0,
+            durationH: 5.0 * m,
+            baseDurationH: 5.0,
             distanceKm: 8.0,
             ascentM: 900,
             descentM: 200,
@@ -102,7 +110,8 @@ class _FakeApiClient extends ViaMontanaApiClient {
         NextHut(
           startHut: 'Segnespass Mountain Lodge',
           destinationHut: 'Segneshütte',
-          durationH: 2.5,
+          durationH: 2.5 * m,
+          baseDurationH: 2.5,
           distanceKm: 6.2,
           ascentM: 60,
           descentM: 580,
@@ -121,7 +130,10 @@ class _FakeApiClient extends ViaMontanaApiClient {
   Future<RouteLeg?> fetchAccessLeg({
     required String hut,
     required String direction,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
   }) async {
+    lastAccessFitnessLevel = fitnessLevel;
+    final m = fitnessLevel.durationMultiplier;
     if (direction == 'arrival') {
       return RouteLeg(
         kind: 'arrival',
@@ -130,7 +142,8 @@ class _FakeApiClient extends ViaMontanaApiClient {
         endPoint: const LatLng(46.867668, 9.23983),
         startHut: 'Flims Dorf',
         destinationHut: hut,
-        durationH: 2.0,
+        durationH: 2.0 * m,
+        baseDurationH: 2.0,
         distanceKm: 4.5,
         ascentM: 600,
         descentM: 20,
@@ -147,7 +160,8 @@ class _FakeApiClient extends ViaMontanaApiClient {
       endPoint: const LatLng(46.94, 9.18),
       startHut: hut,
       destinationHut: 'Elm Station',
-      durationH: 2.5,
+      durationH: 2.5 * m,
+      baseDurationH: 2.5,
       distanceKm: 5.5,
       ascentM: 50,
       descentM: 1100,
@@ -219,15 +233,17 @@ void main() {
 
     // Arrival PT stop is automatically added to the trip chain
     expect(find.textContaining('Flims Dorf → Segneshütte'), findsOneWidget);
-    // Candidate next hut is shown
+    // Scroll down to reveal candidate next hut card
+    await tester.drag(find.byType(ListView).first, const Offset(0, -350));
+    await tester.pumpAndSettle();
     expect(find.text('Segnespass Mountain Lodge'), findsOneWidget);
 
     // Add the leg
     await tester.ensureVisible(find.text('Add hike'));
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Add hike'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, 350));
     await tester.pumpAndSettle();
     expect(
       find.textContaining('Flims Dorf → Segneshütte → Segnespass Mountain Lodge'),
@@ -277,7 +293,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Hike to Segnespass Mountain Lodge
-    await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -350));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add hike'));
     await tester.pumpAndSettle();
@@ -287,6 +303,8 @@ void main() {
     expect(find.text('Add hike'), findsOneWidget);
 
     await tester.tap(find.text('Add hike'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, 350));
     await tester.pumpAndSettle();
     expect(
       find.textContaining(
@@ -452,5 +470,109 @@ void main() {
 
     expect(find.text('Failed to load huts'), findsNothing);
     expect(find.textContaining('Could not connect to API'), findsNothing);
+  });
+
+  test('FitnessLevel.fromLevel and RouteLeg.rescaledFor are drift-free', () {
+    expect(FitnessLevel.fromLevel(null), FitnessLevel.standard);
+    expect(FitnessLevel.fromLevel(99), FitnessLevel.standard);
+    expect(FitnessLevel.fromLevel(1), FitnessLevel.leisurely);
+    expect(FitnessLevel.fromLevel(5), FitnessLevel.fast);
+
+    final leg = RouteLeg(
+      startHut: 'A',
+      destinationHut: 'B',
+      durationH: 4.0,
+      distanceKm: 10.0,
+      ascentM: 500,
+      descentM: 200,
+      elevationChangeM: 700,
+      maxHikingCategory: 'Bergwanderweg',
+      difficultyStatus: 'mapped',
+    );
+    final fast = leg.rescaledFor(FitnessLevel.fast);
+    expect(fast.durationH, closeTo(3.0, 1e-9));
+    final leisurely = fast.rescaledFor(FitnessLevel.leisurely);
+    expect(leisurely.durationH, closeTo(5.2, 1e-9));
+    final backToStandard = leisurely.rescaledFor(FitnessLevel.standard);
+    expect(backToStandard.durationH, closeTo(4.0, 1e-9));
+  });
+
+  testWidgets(
+      'Fitness slider rescales active trip, reloads next huts, persists, and survives Reset',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: fakeApi,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Standard · Swiss signpost pace'), findsOneWidget);
+
+    // Select starting hut (arrival = 2.0h at Standard)
+    final input = find.byType(TextField).first;
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(fakeApi.lastNextHutsFitnessLevel, FitnessLevel.standard);
+    expect(find.textContaining('Total: 2h ·'), findsOneWidget);
+
+    // Move slider all the way right to Fast (5, 0.75x -> arrival becomes 1h 30m)
+    final slider = find.byType(Slider);
+    final sliderRect = tester.getRect(slider);
+    await tester.tapAt(Offset(sliderRect.right - 8, sliderRect.center.dy));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fast · −25% time'), findsOneWidget);
+    expect(fakeApi.lastNextHutsFitnessLevel, FitnessLevel.fast);
+    expect(find.textContaining('Total: 1h 30m ·'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt('viamontana_fitness_level'), 5);
+
+    // Reset keeps the chosen fitness level
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fast · −25% time'), findsOneWidget);
+  });
+
+  testWidgets('Persisted fitness level restores on fresh launch', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'viamontana_fitness_level': 1,
+    });
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: _FakeApiClient(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Leisurely · +30% time'), findsOneWidget);
   });
 }

@@ -70,6 +70,7 @@ class ViaMontanaApiClient {
     String? maxCategory,
     bool includeSuggestions = true,
     List<String> excludedHuts = const [],
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
   }) async {
     final params = <String, dynamic>{
       'start_hut': startHut,
@@ -80,25 +81,39 @@ class ViaMontanaApiClient {
       'max_category': ?maxCategory,
       'include_suggestions': includeSuggestions.toString(),
       if (excludedHuts.isNotEmpty) 'excluded_huts': excludedHuts,
+      'fitness_level': fitnessLevel.level.toString(),
     };
     final response = await _get(_uri('/api/next-huts', params));
     _ensureOk(response);
     final data = jsonDecode(response.body) as List<dynamic>;
     return data
-        .map((item) => NextHut.fromJson(item as Map<String, dynamic>))
+        .map(
+          (item) => NextHut.fromJson(
+            item as Map<String, dynamic>,
+            fitnessLevel: fitnessLevel,
+          ),
+        )
         .toList();
   }
 
   Future<RouteLeg?> fetchAccessLeg({
     required String hut,
     required String direction,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
   }) async {
     final response = await _get(
-      _uri('/api/access-leg', {'hut': hut, 'direction': direction}),
+      _uri('/api/access-leg', {
+        'hut': hut,
+        'direction': direction,
+        'fitness_level': fitnessLevel.level.toString(),
+      }),
     );
     if (response.statusCode == 404) return null;
     _ensureOk(response);
-    return RouteLeg.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    return RouteLeg.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+      fitnessLevel: fitnessLevel,
+    );
   }
 
   Future<SearchResponse> searchItineraries({
@@ -111,6 +126,7 @@ class ViaMontanaApiClient {
     String? maxCategory,
     int limit = 25,
     bool includeGeometry = true,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
   }) async {
     final response = await _get(
       _uri('/api/search', {
@@ -123,11 +139,13 @@ class ViaMontanaApiClient {
         'max_category': ?maxCategory,
         'limit': limit.toString(),
         'include_geometry': includeGeometry.toString(),
+        'fitness_level': fitnessLevel.level.toString(),
       }),
     );
     _ensureOk(response);
     return SearchResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
+      fitnessLevel: fitnessLevel,
     );
   }
 

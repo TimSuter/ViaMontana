@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/api_client.dart';
 import '../widgets/difficulty_widgets.dart';
+import '../widgets/fitness_level_selector.dart';
 import '../widgets/hut_marker_widget.dart';
 
 enum PlanningMode { builder, search }
@@ -54,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static const List<String> _languages = ['EN', 'DE', 'FR', 'IT'];
   static const String _alpineDisclaimerPrefKey =
       'viamontana_alpine_disclaimer_accepted';
+  static const String _fitnessLevelPrefKey = 'viamontana_fitness_level';
 
   late final ViaMontanaApiClient _api;
   late final bool _ownsApi;
@@ -77,6 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _minElevCtrl = TextEditingController(text: '0');
   final _maxElevCtrl = TextEditingController(text: '2400');
   final _daysCtrl = TextEditingController(text: '3');
+  FitnessLevel _fitnessLevel = FitnessLevel.standard;
   HikingDifficulty _maxDifficulty = HikingDifficulty.bergwanderweg;
   bool _alpineDisclaimerAccepted = false;
 
@@ -121,11 +124,58 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final accepted = prefs.getBool(_alpineDisclaimerPrefKey) ?? false;
-      if (mounted && accepted != _alpineDisclaimerAccepted) {
-        setState(() => _alpineDisclaimerAccepted = accepted);
+      final savedFitness = FitnessLevel.fromLevel(
+        prefs.getInt(_fitnessLevelPrefKey),
+      );
+      if (mounted &&
+          (accepted != _alpineDisclaimerAccepted ||
+              savedFitness != _fitnessLevel)) {
+        setState(() {
+          _alpineDisclaimerAccepted = accepted;
+          _fitnessLevel = savedFitness;
+        });
       }
     } catch (_) {
-      // Fall back to in-memory default if SharedPreferences is unavailable.
+      // Fall back to in-memory defaults if SharedPreferences is unavailable.
+    }
+  }
+
+  void _applyFitnessLevelToTrip(FitnessLevel next) {
+    _fitnessLevel = next;
+    if (_arrivalLeg != null) {
+      _arrivalLeg = _arrivalLeg!.rescaledFor(next);
+    }
+    for (var i = 0; i < _tripLegs.length; i++) {
+      _tripLegs[i] = _tripLegs[i].rescaledFor(next);
+    }
+    if (_departureLeg != null) {
+      _departureLeg = _departureLeg!.rescaledFor(next);
+    }
+  }
+
+  void _onFitnessLevelPreview(FitnessLevel next) {
+    if (next == _fitnessLevel) return;
+    setState(() => _applyFitnessLevelToTrip(next));
+  }
+
+  Future<void> _onFitnessLevelCommitted(FitnessLevel next) async {
+    if (next != _fitnessLevel) {
+      setState(() => _applyFitnessLevelToTrip(next));
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_fitnessLevelPrefKey, next.level);
+    } catch (_) {}
+
+    if (_mode == PlanningMode.builder &&
+        _tripHuts.isNotEmpty &&
+        !_isTripFinished) {
+      await _loadNextHuts();
+    } else if (_mode == PlanningMode.search &&
+        _itineraries.isNotEmpty &&
+        _searchStartHut != null &&
+        !_searching) {
+      await _runSearch();
     }
   }
 
@@ -319,6 +369,7 @@ class _HomeScreenState extends State<HomeScreen> {
         maxElevationChangeM: maxE,
         maxCategory: _maxDifficulty.apiValue,
         includeSuggestions: true,
+        fitnessLevel: _fitnessLevel,
       );
 
       RouteLeg? fetchedArrival = _arrivalLeg;
@@ -331,7 +382,11 @@ class _HomeScreenState extends State<HomeScreen> {
         final pair = await Future.wait([
           nextFuture,
           _api
-              .fetchAccessLeg(hut: startHut, direction: 'arrival')
+              .fetchAccessLeg(
+                hut: startHut,
+                direction: 'arrival',
+                fitnessLevel: _fitnessLevel,
+              )
               .then<RouteLeg?>((v) => v)
               .catchError((Object e) {
             fetchedArrivalError = e.toString();
@@ -408,7 +463,11 @@ class _HomeScreenState extends State<HomeScreen> {
       _hoverPosition = null;
     });
     try {
-      final dep = await _api.fetchAccessLeg(hut: hut, direction: 'departure');
+      final dep = await _api.fetchAccessLeg(
+        hut: hut,
+        direction: 'departure',
+        fitnessLevel: _fitnessLevel,
+      );
       if (!mounted || version != _builderRevision) return;
       if (dep == null) {
         setState(() {
@@ -484,6 +543,7 @@ class _HomeScreenState extends State<HomeScreen> {
         maxCategory: _maxDifficulty.apiValue,
         limit: 50,
         includeGeometry: true,
+        fitnessLevel: _fitnessLevel,
       );
       if (!mounted) return;
       setState(() {
@@ -1484,6 +1544,12 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+        FitnessLevelSelector(
+          value: _fitnessLevel,
+          onChanged: _onFitnessLevelPreview,
+          onChangeEnd: _onFitnessLevelCommitted,
         ),
         const SizedBox(height: 12),
         SizedBox(

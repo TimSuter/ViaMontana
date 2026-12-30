@@ -18,11 +18,9 @@ from db_schema import (
     upsert_hut,
 )
 from find_hiking_routes import (
-    DEFAULT_ASCENT_M_PER_HOUR,
-    DEFAULT_DESCENT_M_PER_HOUR,
     DEFAULT_GPKG,
     DEFAULT_GRAPH,
-    DEFAULT_WALKING_SPEED_KMH,
+    DEFAULT_TOBLER_MAX_SPEED_KMH,
     DEFAULT_ZIP,
     SWISSTOPO_WANDERWEGE_URL,
     build_routes_for_source,
@@ -46,8 +44,8 @@ from geometry_codec import (
 
 
 DEFAULT_DATABASE = DEFAULT_DATABASE_PATH
-DEFAULT_MIN_HOURS = 2.0
-DEFAULT_MAX_HOURS = 14.0
+DEFAULT_MIN_HOURS = 1.0
+DEFAULT_MAX_HOURS = 18.0
 DEFAULT_NEIGHBOR_RADIUS_KM = 30.0
 REVERSE_ENDPOINT_TOLERANCE_DEG = 0.0005  # ~50 m in Switzerland
 
@@ -82,9 +80,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--min-hours", type=float, default=DEFAULT_MIN_HOURS)
     parser.add_argument("--max-hours", type=float, default=DEFAULT_MAX_HOURS)
     parser.add_argument("--neighbor-radius-km", type=float, default=DEFAULT_NEIGHBOR_RADIUS_KM)
-    parser.add_argument("--walking-speed-kmh", type=float, default=DEFAULT_WALKING_SPEED_KMH)
-    parser.add_argument("--ascent-m-per-hour", type=float, default=DEFAULT_ASCENT_M_PER_HOUR)
-    parser.add_argument("--descent-m-per-hour", type=float, default=DEFAULT_DESCENT_M_PER_HOUR)
+    parser.add_argument(
+        "--tobler-max-speed-kmh",
+        type=float,
+        default=DEFAULT_TOBLER_MAX_SPEED_KMH,
+        help=(
+            "Calibrated Tobler maximum walking speed (km/h at -5%% slope). "
+            f"Defaults to {DEFAULT_TOBLER_MAX_SPEED_KMH:g} (~4.2 km/h flat)."
+        ),
+    )
     parser.add_argument(
         "--simplify-tolerance-m",
         type=float,
@@ -165,6 +169,8 @@ def write_database_metadata(path: Path, args: argparse.Namespace, huts: gpd.GeoD
         "min_hours": str(args.min_hours),
         "max_hours": str(args.max_hours),
         "neighbor_radius_km": str(args.neighbor_radius_km),
+        "hiking_time_model": "tobler_calibrated",
+        "tobler_max_speed_kmh": str(args.tobler_max_speed_kmh),
         "simplify_tolerance_m": str(args.simplify_tolerance_m),
         "graph_path": str(args.graph_path),
     }

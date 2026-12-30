@@ -12,6 +12,33 @@ enum HikingDifficulty {
   final String sacScale;
 }
 
+enum FitnessLevel {
+  leisurely(1, 'Leisurely', 1.30, '+30% time'),
+  relaxed(2, 'Relaxed', 1.15, '+15% time'),
+  standard(3, 'Standard', 1.00, 'Swiss signpost pace'),
+  fit(4, 'Fit', 0.85, '−15% time'),
+  fast(5, 'Fast', 0.75, '−25% time');
+
+  const FitnessLevel(
+    this.level,
+    this.label,
+    this.durationMultiplier,
+    this.paceHint,
+  );
+
+  final int level;
+  final String label;
+  final double durationMultiplier;
+  final String paceHint;
+
+  static FitnessLevel fromLevel(int? value) {
+    for (final item in FitnessLevel.values) {
+      if (item.level == value) return item;
+    }
+    return FitnessLevel.standard;
+  }
+}
+
 bool isAlpinwanderweg(String category) => category == 'Alpinwanderweg';
 
 bool isUnverifiedDifficulty(String status) =>
@@ -62,6 +89,7 @@ class RouteLeg {
     required this.startHut,
     required this.destinationHut,
     required this.durationH,
+    double? baseDurationH,
     required this.distanceKm,
     required this.ascentM,
     required this.descentM,
@@ -70,7 +98,7 @@ class RouteLeg {
     required this.difficultyStatus,
     this.geometryWkt,
     this.geometryPolyline,
-  });
+  }) : baseDurationH = baseDurationH ?? durationH;
 
   final String kind;
   final String? accessHut;
@@ -79,6 +107,7 @@ class RouteLeg {
   final String startHut;
   final String destinationHut;
   final double durationH;
+  final double baseDurationH;
   final double distanceKm;
   final double ascentM;
   final double descentM;
@@ -90,7 +119,11 @@ class RouteLeg {
 
   List<LatLng>? _cachedPoints;
 
-  factory RouteLeg.fromJson(Map<String, dynamic> json) {
+  factory RouteLeg.fromJson(
+    Map<String, dynamic> json, {
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) {
+    final durationH = (json['duration_h'] as num).toDouble();
     return RouteLeg(
       kind: (json['kind'] as String?) ?? 'hut_to_hut',
       accessHut: json['access_hut'] as String?,
@@ -98,7 +131,8 @@ class RouteLeg {
       endPoint: _parseLatLngTuple(json['end_point']),
       startHut: json['start_hut'] as String,
       destinationHut: json['destination_hut'] as String,
-      durationH: (json['duration_h'] as num).toDouble(),
+      durationH: durationH,
+      baseDurationH: durationH / fitnessLevel.durationMultiplier,
       distanceKm: (json['distance_km'] as num).toDouble(),
       ascentM: (json['ascent_m'] as num).toDouble(),
       descentM: (json['descent_m'] as num).toDouble(),
@@ -108,6 +142,29 @@ class RouteLeg {
       geometryWkt: json['geometry_wkt'] as String?,
       geometryPolyline: json['geometry_polyline'] as String?,
     );
+  }
+
+  RouteLeg rescaledFor(FitnessLevel fitnessLevel) {
+    final copy = RouteLeg(
+      kind: kind,
+      accessHut: accessHut,
+      startPoint: startPoint,
+      endPoint: endPoint,
+      startHut: startHut,
+      destinationHut: destinationHut,
+      durationH: baseDurationH * fitnessLevel.durationMultiplier,
+      baseDurationH: baseDurationH,
+      distanceKm: distanceKm,
+      ascentM: ascentM,
+      descentM: descentM,
+      elevationChangeM: elevationChangeM,
+      maxHikingCategory: maxHikingCategory,
+      difficultyStatus: difficultyStatus,
+      geometryWkt: geometryWkt,
+      geometryPolyline: geometryPolyline,
+    );
+    copy._cachedPoints = _cachedPoints;
+    return copy;
   }
 
   List<LatLng> decodePoints() {
@@ -137,6 +194,7 @@ class NextHut extends RouteLeg {
     required super.startHut,
     required super.destinationHut,
     required super.durationH,
+    super.baseDurationH,
     required super.distanceKm,
     required super.ascentM,
     required super.descentM,
@@ -150,7 +208,11 @@ class NextHut extends RouteLeg {
 
   final bool isSuggestion;
 
-  factory NextHut.fromJson(Map<String, dynamic> json) {
+  factory NextHut.fromJson(
+    Map<String, dynamic> json, {
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) {
+    final durationH = (json['duration_h'] as num).toDouble();
     return NextHut(
       kind: (json['kind'] as String?) ?? 'hut_to_hut',
       accessHut: json['access_hut'] as String?,
@@ -158,7 +220,8 @@ class NextHut extends RouteLeg {
       endPoint: _parseLatLngTuple(json['end_point']),
       startHut: json['start_hut'] as String,
       destinationHut: json['destination_hut'] as String,
-      durationH: (json['duration_h'] as num).toDouble(),
+      durationH: durationH,
+      baseDurationH: durationH / fitnessLevel.durationMultiplier,
       distanceKm: (json['distance_km'] as num).toDouble(),
       ascentM: (json['ascent_m'] as num).toDouble(),
       descentM: (json['descent_m'] as num).toDouble(),
@@ -199,7 +262,10 @@ class Itinerary {
   final String difficultyStatus;
   final List<RouteLeg> legs;
 
-  factory Itinerary.fromJson(Map<String, dynamic> json) {
+  factory Itinerary.fromJson(
+    Map<String, dynamic> json, {
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) {
     return Itinerary(
       huts: (json['huts'] as List<dynamic>).cast<String>(),
       overnightStays: (json['overnight_stays'] as num).toInt(),
@@ -212,7 +278,12 @@ class Itinerary {
       maxHikingCategory: (json['max_hiking_category'] as String?) ?? 'unknown',
       difficultyStatus: (json['difficulty_status'] as String?) ?? 'unknown',
       legs: (json['legs'] as List<dynamic>)
-          .map((item) => RouteLeg.fromJson(item as Map<String, dynamic>))
+          .map(
+            (item) => RouteLeg.fromJson(
+              item as Map<String, dynamic>,
+              fitnessLevel: fitnessLevel,
+            ),
+          )
           .toList(),
     );
   }
@@ -231,13 +302,21 @@ class SearchResponse {
   final int resultCount;
   final List<Itinerary> itineraries;
 
-  factory SearchResponse.fromJson(Map<String, dynamic> json) {
+  factory SearchResponse.fromJson(
+    Map<String, dynamic> json, {
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) {
     return SearchResponse(
       startHut: json['start_hut'] as String,
       days: (json['days'] as num).toInt(),
       resultCount: (json['result_count'] as num).toInt(),
       itineraries: (json['itineraries'] as List<dynamic>)
-          .map((item) => Itinerary.fromJson(item as Map<String, dynamic>))
+          .map(
+            (item) => Itinerary.fromJson(
+              item as Map<String, dynamic>,
+              fitnessLevel: fitnessLevel,
+            ),
+          )
           .toList(),
     );
   }

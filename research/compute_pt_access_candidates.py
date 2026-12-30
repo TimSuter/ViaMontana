@@ -12,10 +12,8 @@ from scipy.spatial import cKDTree
 from shapely.geometry import Point
 
 from find_hiking_routes import (
-    DEFAULT_ASCENT_M_PER_HOUR,
-    DEFAULT_DESCENT_M_PER_HOUR,
     DEFAULT_GRAPH,
-    DEFAULT_WALKING_SPEED_KMH,
+    GRAPH_SCHEMA_VERSION,
     METRIC_CRS,
     WGS84_CRS,
     hiking_category_label,
@@ -28,7 +26,7 @@ HUTS_CSV = ROOT / "hut_inclusion.csv"
 STOPS_TXT = ROOT / "research" / "gtfs_stops_20260905.txt"
 OUTPUT = ROOT / "research" / "hut_pt_access_candidates.csv"
 
-MAX_HOURS = 14.0
+MAX_HOURS = 18.0
 MAX_SNAP_M = 600.0
 MAX_CANDIDATE_STOPS = 40
 MAX_EUCLIDEAN_KM = 35.0
@@ -90,6 +88,12 @@ def main():
     print(f"Loading graph: {DEFAULT_GRAPH}", flush=True)
     with (ROOT / DEFAULT_GRAPH).open("rb") as f:
         graph = pickle.load(f)
+    if graph.graph.get("schema_version") != GRAPH_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Cached graph schema_version={graph.graph.get('schema_version')!r} does not match "
+            f"expected {GRAPH_SCHEMA_VERSION!r}. Rebuild the graph first by running "
+            "fill_hiking_route_database.py."
+        )
     print(
         f"Loaded graph with {graph.number_of_nodes()} nodes and {graph.number_of_edges()} edges.",
         flush=True,

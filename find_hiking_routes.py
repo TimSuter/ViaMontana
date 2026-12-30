@@ -59,9 +59,10 @@ DEFAULT_MAX_MAP_ITINERARIES = 25
 DEFAULT_NEIGHBOR_RADIUS_KM = 20.0
 DEFAULT_MIN_HOURS = 5.0
 DEFAULT_MAX_HOURS = 8.0
-DEFAULT_WALKING_SPEED_KMH = 4.0
-DEFAULT_ASCENT_M_PER_HOUR = 400.0
-DEFAULT_DESCENT_M_PER_HOUR = 800.0
+DEFAULT_TOBLER_MAX_SPEED_KMH = 5.0  # ~4.20 km/h flat (Swiss Wanderwege signpost pace)
+TOBLER_SLOPE_DECAY = 3.5
+TOBLER_OPTIMAL_SLOPE = -0.05
+TOBLER_MAX_ABS_SLOPE = 1.0  # clamp +/-100% grade (~45 deg) to guard against DEM z-jitter
 DEFAULT_MIN_NIGHTS_BETWEEN_SAME_HUT = 4
 NODE_PRECISION_M = 0.01
 ROUTE_COLUMNS = [
@@ -96,7 +97,7 @@ ITINERARY_COLUMNS = [
     "leg_geometry_wkts",
 ]
 
-GRAPH_SCHEMA_VERSION = "3"
+GRAPH_SCHEMA_VERSION = "4"
 HIKING_CATEGORY_RANK_BY_LABEL = {
     "Wanderweg": 1,
     "Bergwanderweg": 2,
@@ -169,9 +170,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-map-itineraries", type=int, default=DEFAULT_MAX_MAP_ITINERARIES)
     parser.add_argument("--min-hours", type=float, default=DEFAULT_MIN_HOURS)
     parser.add_argument("--max-hours", type=float, default=DEFAULT_MAX_HOURS)
-    parser.add_argument("--walking-speed-kmh", type=float, default=DEFAULT_WALKING_SPEED_KMH)
-    parser.add_argument("--ascent-m-per-hour", type=float, default=DEFAULT_ASCENT_M_PER_HOUR)
-    parser.add_argument("--descent-m-per-hour", type=float, default=DEFAULT_DESCENT_M_PER_HOUR)
+    parser.add_argument(
+        "--tobler-max-speed-kmh",
+        type=float,
+        default=DEFAULT_TOBLER_MAX_SPEED_KMH,
+        help=(
+            "Calibrated Tobler maximum walking speed (km/h at -5%% slope). "
+            f"Defaults to {DEFAULT_TOBLER_MAX_SPEED_KMH:g} (~4.2 km/h flat)."
+        ),
+    )
     parser.add_argument(
         "--min-nights-between-same-hut",
         type=int,
@@ -319,26 +326,32 @@ def combine_difficulty_status(known_edges: int, unknown_edges: int) -> str:
     return "unknown"
 
 
+def tobler_speed_kmh(
+    slope: float,
+    max_speed_kmh: float = DEFAULT_TOBLER_MAX_SPEED_KMH,
+) -> float:
+    """Calibrated Tobler's hiking function speed (km/h) for a horizontal slope dz/dx."""
+    if max_speed_kmh <= 0:
+        raise ValueError("max_speed_kmh must be greater than 0.")
+    clamped = max(-TOBLER_MAX_ABS_SLOPE, min(TOBLER_MAX_ABS_SLOPE, float(slope)))
+    return max_speed_kmh * math.exp(
+        -TOBLER_SLOPE_DECAY * abs(clamped - TOBLER_OPTIMAL_SLOPE)
+    )
+
+
 def edge_seconds(
     from_coord: tuple[float, ...],
     to_coord: tuple[float, ...],
     length_m: float,
-    walking_speed_kmh: float,
-    ascent_m_per_hour: float,
-    descent_m_per_hour: float,
+    tobler_max_speed_kmh: float = DEFAULT_TOBLER_MAX_SPEED_KMH,
 ) -> float:
-    seconds = (length_m / 1000) / walking_speed_kmh * 3600
+    if length_m <= 0:
+        return 0.0
     from_z = coord_z(from_coord)
     to_z = coord_z(to_coord)
-    if from_z is None or to_z is None:
-        return seconds
-
-    delta = to_z - from_z
-    if delta > 0:
-        seconds += delta / ascent_m_per_hour * 3600
-    elif delta < 0:
-        seconds += abs(delta) / descent_m_per_hour * 3600
-    return seconds
+    slope = 0.0 if (from_z is None or to_z is None) else (to_z - from_z) / length_m
+    speed_kmh = tobler_speed_kmh(slope, tobler_max_speed_kmh)
+    return (length_m / 1000.0) / speed_kmh * 3600.0
 
 
 def add_graph_edge(
@@ -373,14 +386,14 @@ def add_graph_edge(
 
 def build_graph_from_gpkg(
     gpkg_path: Path,
-    walking_speed_kmh: float,
-    ascent_m_per_hour: float,
-    descent_m_per_hour: float,
+    tobler_max_speed_kmh: float = DEFAULT_TOBLER_MAX_SPEED_KMH,
 ) -> nx.DiGraph:
     print(f"Building NetworkX graph from: {gpkg_path}")
     graph = nx.DiGraph()
     graph.graph["schema_version"] = GRAPH_SCHEMA_VERSION
     graph.graph["difficulty_mapping"] = "swisstopo_wanderwege_category"
+    graph.graph["hiking_time_model"] = "tobler_calibrated"
+    graph.graph["tobler_max_speed_kmh"] = float(tobler_max_speed_kmh)
     layers = pyogrio.list_layers(gpkg_path)
     print(f"Found {len(layers)} GeoPackage layers.")
 
@@ -443,9 +456,7 @@ def build_graph_from_gpkg(
                             from_coord,
                             to_coord,
                             length_m,
-                            walking_speed_kmh,
-                            ascent_m_per_hour,
-                            descent_m_per_hour,
+                            tobler_max_speed_kmh,
                         ),
                         category_rank,
                         difficulty_source,
@@ -459,9 +470,7 @@ def build_graph_from_gpkg(
                             to_coord,
                             from_coord,
                             length_m,
-                            walking_speed_kmh,
-                            ascent_m_per_hour,
-                            descent_m_per_hour,
+                            tobler_max_speed_kmh,
                         ),
                         category_rank,
                         difficulty_source,
@@ -502,9 +511,7 @@ def load_or_build_graph(args: argparse.Namespace) -> nx.DiGraph:
     extract_gpkg(args.zip_path, args.gpkg_path)
     graph = build_graph_from_gpkg(
         args.gpkg_path,
-        args.walking_speed_kmh,
-        args.ascent_m_per_hour,
-        args.descent_m_per_hour,
+        args.tobler_max_speed_kmh,
     )
     print(f"Saving graph cache to: {args.graph_path}")
     args.graph_path.parent.mkdir(parents=True, exist_ok=True)
@@ -793,11 +800,14 @@ def create_route_cache_run(args: argparse.Namespace, huts: gpd.GeoDataFrame) -> 
                 args.neighbor_radius_km,
                 args.min_hours,
                 args.max_hours,
-                args.walking_speed_kmh,
-                args.ascent_m_per_hour,
-                args.descent_m_per_hour,
+                round(tobler_speed_kmh(0.0, args.tobler_max_speed_kmh), 3),
+                0.0,
+                0.0,
                 "prepared",
-                "Routes have not been calculated for this run yet.",
+                (
+                    f"Calibrated Tobler model (max_speed_kmh={args.tobler_max_speed_kmh:g}). "
+                    "Routes have not been calculated for this run yet."
+                ),
             ),
         )
         return int(cursor.lastrowid)

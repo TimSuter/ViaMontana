@@ -10,9 +10,12 @@ from fastapi.staticfiles import StaticFiles
 
 from db_schema import DEFAULT_DATABASE_PATH
 from planner import (
+    DEFAULT_FITNESS_LEVEL,
     DEFAULT_RESULT_LIMIT,
     MAX_DAYS,
+    MAX_FITNESS_LEVEL,
     MAX_RESULT_LIMIT,
+    MIN_FITNESS_LEVEL,
     DatabaseNotReadyError,
     HutMarker,
     NextHut,
@@ -72,6 +75,15 @@ def _handle_db_call(fn, *args, **kwargs):
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
+def _validate_fitness_level(fitness_level: int) -> int:
+    if not MIN_FITNESS_LEVEL <= fitness_level <= MAX_FITNESS_LEVEL:
+        raise HTTPException(
+            status_code=422,
+            detail=f"fitness_level must be between {MIN_FITNESS_LEVEL} and {MAX_FITNESS_LEVEL}.",
+        )
+    return fitness_level
+
+
 @app.get("/")
 def index() -> FileResponse:
     index_path = STATIC_DIR / "index.html"
@@ -98,8 +110,16 @@ def access_huts() -> dict[str, list[str]]:
 
 
 @app.get("/api/access-route")
-def access_route(hut: str) -> dict:
-    data = _handle_db_call(get_access_route_dict, database_path(), hut)
+def access_route(
+    hut: str,
+    fitness_level: Annotated[
+        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
+    ] = DEFAULT_FITNESS_LEVEL,
+) -> dict:
+    _validate_fitness_level(fitness_level)
+    data = _handle_db_call(
+        get_access_route_dict, database_path(), hut, fitness_level=fitness_level
+    )
     if data is None:
         raise HTTPException(
             status_code=404, detail="No access result is available for this hut."
@@ -113,8 +133,21 @@ def hut_markers() -> list[HutMarker]:
 
 
 @app.get("/api/route", response_model=RouteLeg)
-def route(start_hut: str, destination_hut: str) -> RouteLeg:
-    leg = _handle_db_call(get_route, database_path(), start_hut, destination_hut)
+def route(
+    start_hut: str,
+    destination_hut: str,
+    fitness_level: Annotated[
+        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
+    ] = DEFAULT_FITNESS_LEVEL,
+) -> RouteLeg:
+    _validate_fitness_level(fitness_level)
+    leg = _handle_db_call(
+        get_route,
+        database_path(),
+        start_hut,
+        destination_hut,
+        fitness_level=fitness_level,
+    )
     if leg is None:
         raise HTTPException(status_code=404, detail="Route not found.")
     return leg
@@ -130,7 +163,11 @@ def next_huts(
     max_category: str | None = None,
     include_suggestions: bool = False,
     excluded_huts: Annotated[list[str] | None, Query()] = None,
+    fitness_level: Annotated[
+        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
+    ] = DEFAULT_FITNESS_LEVEL,
 ) -> list[NextHut]:
+    _validate_fitness_level(fitness_level)
     if min_duration_h > max_duration_h or min_elevation_change_m > max_elevation_change_m:
         raise HTTPException(
             status_code=400, detail="Minimum limits must not exceed maximum limits."
@@ -146,13 +183,24 @@ def next_huts(
         max_category=max_category,
         include_suggestions=include_suggestions,
         excluded_huts=excluded_huts,
+        fitness_level=fitness_level,
     )
 
 
 @app.get("/api/exit-route")
-def exit_route(hut: str) -> dict:
+def exit_route(
+    hut: str,
+    fitness_level: Annotated[
+        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
+    ] = DEFAULT_FITNESS_LEVEL,
+) -> dict:
     """Backward-compatible exit route endpoint returning reversed geometry and exit duration."""
-    data = access_route(hut)
+    _validate_fitness_level(fitness_level)
+    data = (
+        access_route(hut)
+        if fitness_level == DEFAULT_FITNESS_LEVEL
+        else access_route(hut, fitness_level=fitness_level)
+    )
     if not data.get("geometry_wkt"):
         raise HTTPException(
             status_code=404,
@@ -181,8 +229,21 @@ def exit_route(hut: str) -> dict:
 
 
 @app.get("/api/access-leg", response_model=RouteLeg)
-def access_leg(hut: str, direction: Literal["arrival", "departure"]) -> RouteLeg:
-    leg = _handle_db_call(get_access_leg, database_path(), hut, direction)
+def access_leg(
+    hut: str,
+    direction: Literal["arrival", "departure"],
+    fitness_level: Annotated[
+        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
+    ] = DEFAULT_FITNESS_LEVEL,
+) -> RouteLeg:
+    _validate_fitness_level(fitness_level)
+    leg = _handle_db_call(
+        get_access_leg,
+        database_path(),
+        hut,
+        direction,
+        fitness_level=fitness_level,
+    )
     if leg is None:
         raise HTTPException(
             status_code=404, detail="No mapped access leg is available in this direction."
@@ -201,7 +262,11 @@ def search_routes(
     max_category: str | None = None,
     limit: str | None = None,
     include_geometry: bool = False,
+    fitness_level: Annotated[
+        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
+    ] = DEFAULT_FITNESS_LEVEL,
 ) -> SearchResponse:
+    _validate_fitness_level(fitness_level)
     result_limit = normalize_result_limit(limit)
     if not 2 <= days <= MAX_DAYS:
         raise HTTPException(
@@ -227,4 +292,5 @@ def search_routes(
         max_category=max_category,
         limit=result_limit,
         include_geometry=include_geometry,
+        fitness_level=fitness_level,
     )

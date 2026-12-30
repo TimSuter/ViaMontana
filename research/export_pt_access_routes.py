@@ -27,7 +27,14 @@ from db_schema import (
     upsert_hut,
     upsert_pt_stop,
 )
-from find_hiking_routes import DEFAULT_GRAPH, METRIC_CRS, WGS84_CRS, path_stats, path_wgs84
+from find_hiking_routes import (
+    DEFAULT_GRAPH,
+    GRAPH_SCHEMA_VERSION,
+    METRIC_CRS,
+    WGS84_CRS,
+    path_stats,
+    path_wgs84,
+)
 from geometry_codec import DEFAULT_SIMPLIFY_TOLERANCE_M, simplify_and_encode
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +68,12 @@ def main() -> None:
     print("Loading hiking graph…", flush=True)
     with args.graph_path.open("rb") as source:
         graph = pickle.load(source)
+    if graph.graph.get("schema_version") != GRAPH_SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Cached graph schema_version={graph.graph.get('schema_version')!r} does not match "
+            f"expected {GRAPH_SCHEMA_VERSION!r}. Rebuild the graph first by running "
+            "fill_hiking_route_database.py."
+        )
 
     nodes = list(graph)
     tree = cKDTree([(graph.nodes[node]["x"], graph.nodes[node]["y"]) for node in nodes])

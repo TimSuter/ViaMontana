@@ -1,135 +1,141 @@
-ViaMontana
-=====
+# ViaMontana
 
 ViaMontana is a local-first multiday hiking planner between Swiss mountain huts.
 
-The first version uses precomputed hut-to-hut route edges. During offline
-preprocessing, ViaMontana loads hut data, loads or builds a hiking trail graph,
-precomputes feasible daily hiking legs between nearby huts, and saves those
-route legs to disk.
+It uses precomputed hut-to-hut and public-transport (PT) access routes stored in
+a compact, normalized SQLite database (`data/viamontana.sqlite`). During offline
+preprocessing, ViaMontana loads hut data, builds a swisstopo hiking trail graph,
+precomputes feasible daily hiking legs and PT access walks, simplifies and
+encodes their geometries, and writes everything to SQLite.
 
-The live app does not calculate OSM routes during user requests. It searches a
-precomputed graph of feasible hut-to-hut hiking legs.
+The live app never loads the full trail graph during user requests — it queries
+only `data/viamontana.sqlite`.
 
-Users can plan itineraries by specifying:
+## Features
 
-- number of days
-- maximum hiking duration per day
-- maximum ascent per day
-- maximum descent per day
-- maximum hiking category
-- optional start hut
-- optional end hut
+Users can plan trips in two modes:
 
-In the web hut-to-hut planner, **Days includes arrival and departure**.
-Day 1 is the walk from public transport to the starting hut, and the final
-day is the walk from the last hut back to public transport. The minimum is
-2 days (one overnight stay); 3 days means two overnight stays and one
-hut-to-hut leg. Time and elevation-change limits apply only to hut-to-hut legs; arrival
-and departure walks are exempt. Trips without suitable mapped access at both ends are
-excluded. Totals include both access hikes using the correct direction of
-travel; unverified connections to the trail remain excluded.
+- **Build a trip** (default): Interactive day-by-day map planner. Pick a starting
+  hut to automatically attach its public-transport arrival walk, explore reachable
+  next huts within your time, elevation-change, and trail-difficulty limits, and
+  revisit previously visited huts if desired. When fewer than three routes match
+  the time/elevation limits, up to three nearest alternatives are shown as dashed
+  suggestions. Click **Finish via public transport** to append the return walk to
+  the nearest PT stop.
+- **Find itineraries**: Multi-day itinerary search (`2–10` days, where **days
+  includes arrival and departure**). Day 1 is the walk from public transport to
+  the starting hut, and the final day is the walk from the last hut back to
+  public transport (minimum 2 days = 1 overnight stay; 3 days = 2 overnight stays
+  and 1 hut-to-hut leg). Time and elevation-change limits apply to hut-to-hut
+  legs, while the max trail-difficulty filter applies to hut-to-hut legs **and**
+  arrival/departure access legs.
+
+### Trail Difficulty & Alpinwanderweg Safety
+
+Routes carry the hardest swisstopo trail category found along the path, mapped
+to the Swiss SAC hiking scale:
+
+- **Wanderweg (`T1`)** — yellow
+- **Bergwanderweg (`T2–T3`)** — red-white-red
+- **Alpinwanderweg (`T4–T6`)** — blue-white-blue
+
+Because swisstopo data groups `T4–T6` together and cannot distinguish `T4` from
+`T6`, the Flutter app includes a safety mechanism:
+
+- Both **Build a trip** and **Find itineraries** default to a maximum difficulty
+  of **Bergwanderweg (`T2–T3`)** on every fresh launch, hiding `Alpinwanderweg`
+  routes until explicitly enabled.
+- Selecting **Alpinwanderweg (`T4–T6`)** for the first time requires confirming
+  a safety disclaimer dialog explaining the SAC scale and advising users to
+  verify official hut route descriptions. Acknowledgment is persisted locally
+  via `shared_preferences`, so experienced hikers can switch to `T4–T6` in one
+  click on future visits without repeat popups.
+- All route cards, map hover tooltips, trip details, and itinerary results show
+  Swiss trail-color difficulty badges (with an **Unverified** cue when
+  `difficulty_status` is `partial` or `unknown`).
+- Any trip or itinerary containing an `Alpinwanderweg` leg displays a compact,
+  non-blocking inline warning reminding hikers to check the official hut route
+  descriptions, current alpine conditions, and required gear before going.
 
 ## Architecture
 
-### Offline preprocessing
+- **Backend** (`app.py`, `planner.py`, `db_schema.py`, `geometry_codec.py`):
+  Pure-Python query/routing logic wrapped in a FastAPI server reading
+  `data/viamontana.sqlite` in read-only mode, with localhost CORS enabled for
+  Flutter Web development.
+- **Flutter Frontend** (`flutter_app/`): Primary cross-platform Material Design 3
+  app (Web first, with `android/` and `ios/` scaffolding) using `flutter_map`
+  (OpenStreetMap and swisstopo + Wanderwege tile layers).
+- **Legacy Web Prototype** (`web/`): Earlier vanilla HTML/CSS/JS + Leaflet UI,
+  still served by FastAPI at `/` and `/static` until Flutter reaches full parity.
+- **Offline Data Pipeline** (`find_hiking_routes.py`,
+  `fill_hiking_route_database.py`, `research/`): Builds the swisstopo NetworkX
+  graph and populates `data/viamontana.sqlite`.
 
-- Load huts from the existing `.pkl` file.
-- Load or build a hiking trail graph.
-- Precompute feasible hut-to-hut routes between nearby huts.
-- Save route legs to disk in a simple, reproducible format.
+## Running Locally
 
-## Swiss Hiking Routes
+### 1. Backend API (FastAPI)
 
-`find_hiking_routes.py` builds hut-to-hut routes on the official swisstopo
-`swissTLM3D Wanderwege` network using NetworkX. The first run downloads the
-swisstopo GeoPackage and builds a cached graph in `data/swisstopo_wanderwege/`;
-later runs reuse that graph.
-
-Default 3-day itinerary map from Vermigel Hütte:
-
-```powershell
-.\.venv\Scripts\python.exe find_hiking_routes.py
-```
-
-This uses a 20 km daily neighbor search radius by default. Each route leg is
-treated as one hiking day.
-
-Build a CSV route table for all huts:
+Install the API extras in the local `.venv` if not already installed:
 
 ```powershell
-.\.venv\Scripts\python.exe find_hiking_routes.py --all-huts --skip-map
+.\.venv\Scripts\python.exe -m pip install -e ".[api]"
 ```
 
-Useful itinerary inputs:
+Start the FastAPI server:
 
 ```powershell
-.\.venv\Scripts\python.exe find_hiking_routes.py --days 3 --min-hours 5 --max-hours 8 --neighbor-radius-km 20
+.\.venv\Scripts\uvicorn.exe app:app --reload
 ```
 
-Route legs include the hardest swisstopo hiking category found on the route:
-`Wanderweg`, `Bergwanderweg`, `Alpinwanderweg`, or `unknown`.
+The API runs at `http://127.0.0.1:8000` (and serves the legacy `web/` UI at `/`).
 
-## Route Database
-
-### Build a trip
-
-**Build a trip** opens by default. Select a starting hut and walking-time/elevation-change
-limits for each hut-to-hut leg. Only the immediately previous hut is excluded;
-huts visited earlier can be selected again. Hover over a route on the map to see
-its duration, distance, ascent, descent, and hiking category. Click a route or
-its destination marker to add the hike and show the next choices. The sidebar
-keeps only the trip summary, totals, **Undo**, and **Finish via public transport**.
-Expand **Trip details** for each hike and access walk, including duration, distance,
-ascent, descent, and hiking category. Details are collapsed by default.
-Undo removes the last hike, or reopens a completed trip by removing its exit walk.
-
-Changing parameters refreshes suggestions automatically. Time and elevation
-changes preserve chosen legs; changing the starting hut starts a new trip.
-When fewer than three eligible huts match, up to three additional mapped
-routes are shown as labeled, dashed suggestions outside the limits. Alternatives are
-ranked by their combined time and elevation deviation, normalized by the
-selected ranges (at least 1 hour and 100 meters). If fewer routes exist,
-all available choices are shown with a note. Each option has its own color,
-shown on the map; chosen hikes and access walks use dark green.
-
-The final exit follows the selected access path in reverse, with walking time
-computed in the hut-to-stop direction. It is separate from the hut-to-hut
-filters. Unverified connections to the trail remain dashed and are excluded
-from totals. Regenerate the access export after updating to prepare exit times.
-
-The starting hut's access walk is shown on the map and included in the trip
-summary and totals. Arrival and exit walks are exempt from the hut-to-hut
-filters. If no starting access walk is available, the builder displays a
-message and still allows hut-to-hut planning.
-
-### Public transport access data
-
-Prepare the local access database after generating the research candidates:
+If port `8000` is occupied by a stale Python process on Windows (`WinError 10013`),
+stop it or run on another port:
 
 ```powershell
-.\.venv\Scripts\python.exe -m research.compute_pt_access_candidates
-.\.venv\Scripts\python.exe -m research.export_pt_access_routes
+Get-Process python
+Stop-Process -Id <PROCESS_ID>
+# or use another port:
+.\.venv\Scripts\uvicorn.exe app:app --reload --host 127.0.0.1 --port 8080
 ```
 
-The exporter uses `research/hut_pt_access_candidates.csv` and the cached
-hiking graph to write `data/hut_access.sqlite`. Rerun it when candidates or
-the graph change. The app reads this database without loading the hiking
-graph. Generated CSV and SQLite files remain local and are ignored by Git.
-Huts without a computed path show a no-route message.
+### 2. Flutter App (`flutter_app/`)
 
-`fill_hiking_route_database.py` generates the app-facing SQLite route database.
-It uses `find_hiking_routes.py` as the routing backend, but the final app should
-query only the SQLite database and should not load the full NetworkX trail graph.
+Run the Material Design 3 Flutter app in Chrome from `flutter_app/`:
 
-The intended workflow is:
+```powershell
+cd flutter_app
+flutter pub get
+flutter run -d chrome
+```
 
-1. Offline batch generation loads the included huts.
-2. It loads or builds the cached swisstopo trail graph.
-3. It calculates single-day hut-to-hut routes for every included start hut.
-4. It writes the precomputed route legs to SQLite.
-5. The app reads the SQLite `routes` table to find accessible huts and route
-   geometries.
+To point the Flutter app at a custom API URL:
+
+```powershell
+flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8080
+```
+
+To build a production Web bundle:
+
+```powershell
+flutter build web
+```
+
+## Offline Data & Route Database
+
+All precomputed data is stored in a single unified SQLite database:
+
+```text
+data/viamontana.sqlite
+```
+
+### 1. Precompute Hut-to-Hut Routes
+
+`fill_hiking_route_database.py` uses `find_hiking_routes.py` and the official
+swisstopo `swissTLM3D Wanderwege` GeoPackage (automatically downloaded and
+cached as a NetworkX graph in `data/swisstopo_wanderwege/`) to populate the
+`huts`, `routes`, `geometries`, and `metadata` tables in `data/viamontana.sqlite`.
 
 Default generation command:
 
@@ -137,229 +143,115 @@ Default generation command:
 .\.venv\Scripts\python.exe fill_hiking_route_database.py
 ```
 
-By default this writes to:
+Default constraints:
 
-```text
-data/hiking_routes.sqlite
-```
-
-Default route constraints:
-
-- minimum duration: 2 hours
-- maximum duration: 14 hours
-- nearest-neighbor hut radius: 30 km
+- minimum duration: `2` hours
+- maximum duration: `14` hours
+- nearest-neighbor hut radius: `30` km
 - included huts only: `include_in_evaluation == 1`
 
-To use a separate inclusion review CSV:
+Useful options:
 
 ```powershell
+# Filter huts directly from the manual review CSV:
 .\.venv\Scripts\python.exe fill_hiking_route_database.py --inclusion-csv .\hut_inclusion.csv
-```
 
-To force a graph rebuild before filling the database:
-
-```powershell
+# Force a rebuild of the cached NetworkX trail graph:
 .\.venv\Scripts\python.exe fill_hiking_route_database.py --rebuild-graph
 ```
 
-The script clears and refills the generated `routes` table by default, so stale
-route rows from previous constraints do not remain in the database. Use
-`--append` only when you explicitly want to keep existing rows.
+By default, the script clears and refills `routes` so stale rows do not remain
+(pass `--append` to keep existing rows). Geometries are simplified with
+Douglas-Peucker, encoded as precision-5 Google Polylines, and deduplicated
+between `A -> B` and `B -> A` via `is_reversed`.
 
-### Database Schema
+### 2. Precompute Public Transport Access Routes
 
-The main table is `routes`:
+Run the two research scripts in order to compute candidate PT stops and export
+the access legs into `data/viamontana.sqlite`:
 
-```sql
-CREATE TABLE routes (
-    start_hut TEXT NOT NULL,
-    destination_hut TEXT NOT NULL,
-    duration_h REAL NOT NULL,
-    distance_km REAL NOT NULL,
-    ascent_m REAL NOT NULL,
-    descent_m REAL NOT NULL,
-    max_hiking_category TEXT NOT NULL,
-    difficulty_status TEXT NOT NULL,
-    geometry_wkt TEXT NOT NULL,
-    PRIMARY KEY (start_hut, destination_hut)
-);
+```powershell
+.\.venv\Scripts\python.exe -m research.compute_pt_access_candidates
+.\.venv\Scripts\python.exe -m research.export_pt_access_routes
 ```
 
-`max_hiking_category` is the hardest swisstopo category on the route, ordered as:
+The exporter reads `research/hut_pt_access_candidates.csv` and the cached trail
+graph, and populates `pt_stops`, `access_routes`, and `geometries` in
+`data/viamontana.sqlite`.
 
-```text
-Wanderweg < Bergwanderweg < Alpinwanderweg
+### 3. Standalone Route Exploration (`find_hiking_routes.py`)
+
+You can also run `find_hiking_routes.py` directly for ad-hoc CSV/Folium map
+exports:
+
+```powershell
+.\.venv\Scripts\python.exe find_hiking_routes.py
+.\.venv\Scripts\python.exe find_hiking_routes.py --all-huts --skip-map
+.\.venv\Scripts\python.exe find_hiking_routes.py --days 3 --min-hours 5 --max-hours 8 --neighbor-radius-km 20
 ```
 
-`difficulty_status` indicates whether the route category was fully available:
+### Database Schema (`db_schema.py`, schema v2)
 
-- `mapped`: every route segment had a recognized hiking category
-- `partial`: at least one segment had a recognized category, but not all did
-- `unknown`: no recognized category was available for the route
+`data/viamontana.sqlite` uses a normalized schema:
 
-`geometry_wkt` stores the precomputed route geometry in WGS84 as WKT. The app can
-read this directly for map rendering without recalculating the route.
+- **`huts`** (`id`, `source_id`, `name`, `lat`, `lon`, `altitude_m`)
+- **`pt_stops`** (`id`, `name`, `lat`, `lon`)
+- **`geometries`** (`id`, `encoding` = `'polyline5'`, `data` BLOB)
+- **`routes`** (`start_hut_id`, `end_hut_id`, `duration_h`, `distance_km`,
+  `ascent_m`, `descent_m`, `elevation_change_m`, `max_category`,
+  `difficulty_status`, `geometry_id`, `is_reversed`)
+- **`access_routes`** (`hut_id`, `pt_stop_id`, `status`, `arrival_duration_h`,
+  `departure_duration_h`, `distance_km`, `ascent_m`, `descent_m`,
+  `max_category`, `difficulty_status`, `hut_snap_m`, `pt_stop_snap_m`,
+  `geometry_id`)
+- **`metadata`** (`key`, `value`)
 
-The script also writes `route_database_metadata`, which records values such as
-the fill time, included hut count, graph path, and route constraints.
+Integer enum codes:
 
-### Querying Routes
+- `max_category`: `0 = unknown`, `1 = Wanderweg`, `2 = Bergwanderweg`, `3 = Alpinwanderweg`
+- `difficulty_status`: `0 = unknown`, `1 = partial`, `2 = mapped`
+- `access_routes.status`: `0 = no_route`, `1 = candidate_computed`, `2 = no_mapped_walking_segment`, `3 = no_connected_route`
 
-Find all precomputed routes from one hut:
+Example query for routes from a given hut:
 
 ```sql
 SELECT
-    destination_hut,
-    duration_h,
-    distance_km,
-    ascent_m,
-    descent_m,
-    max_hiking_category,
-    difficulty_status
-FROM routes
-WHERE start_hut = ?
-ORDER BY duration_h;
+    he.name AS destination_hut,
+    r.duration_h,
+    r.distance_km,
+    r.ascent_m,
+    r.descent_m,
+    r.elevation_change_m,
+    r.max_category,
+    r.difficulty_status
+FROM routes r
+JOIN huts hs ON hs.id = r.start_hut_id
+JOIN huts he ON he.id = r.end_hut_id
+WHERE hs.name = ?
+  AND r.duration_h BETWEEN ? AND ?
+  AND r.elevation_change_m BETWEEN ? AND ?
+  AND r.max_category <= ?
+ORDER BY r.duration_h, he.name;
 ```
 
-Apply app-level filters directly in SQLite:
+## Testing
 
-```sql
-SELECT *
-FROM routes
-WHERE start_hut = ?
-  AND duration_h <= ?
-  AND ascent_m <= ?
-  AND descent_m <= ?
-ORDER BY duration_h;
-```
-
-Get the stored route geometry for a selected route:
-
-```sql
-SELECT geometry_wkt
-FROM routes
-WHERE start_hut = ?
-  AND destination_hut = ?;
-```
-
-The full swisstopo graph is only needed when generating or refreshing the
-database. Normal app requests should use these SQLite queries.
-
-## Web Application
-
-The first web application slice is a FastAPI backend with a responsive static
-frontend in `web/`. The backend reads `data/hiking_routes.sqlite`, searches the
-precomputed single-day route legs, and returns matching one-day or multiday hut
-chains. It does not load the full swisstopo graph.
-
-Install the API extras if they are not already available:
+Backend tests (from repo root):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[api]"
+.\.venv\Scripts\pytest.exe
 ```
 
-Run the local website:
+Flutter static analysis and unit/widget tests (from `flutter_app/`):
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app:app --reload
+cd flutter_app
+flutter analyze
+flutter test
 ```
 
-Then open:
+## Development Principles
 
-```text
-http://127.0.0.1:8000
-```
-
-If the server was already running, stop the existing process before starting it
-again. On Windows, a stale Uvicorn process can leave the port unavailable and
-raise an error such as `WinError 10013`.
-
-Find Python processes:
-
-```powershell
-Get-Process python
-```
-
-Stop the stale process by its process id:
-
-```powershell
-Stop-Process -Id <PROCESS_ID>
-```
-
-Then start Uvicorn again:
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn app:app --reload
-```
-
-If port `8000` is still blocked, run the app on another local port:
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn app:app --reload --host 127.0.0.1 --port 8080
-```
-
-Then open:
-
-```text
-http://127.0.0.1:8080
-```
-
-The UI accepts:
-
-- starting hut
-- number of hiking days
-- minimum and maximum hiking time per day
-- minimum and maximum elevation change per day
-
-When no route is selected, the map shows all huts available in the SQLite route
-database. Search results stay visible as a list, and the first route option is
-selected automatically after each search. Selecting a different route card loads
-its stored route geometry from SQLite and draws it on the map. The map currently
-uses swisstopo's color base map with the swisstopo hiking trail layer as an
-overlay.
-
-The web UI includes the ViaMontana logo from `media/logo.png` and uses a
-matching red-and-white visual theme. The map source toggle can switch between
-swisstopo and OpenStreetMap; the swisstopo hiking trail overlay is shown only
-with the swisstopo base map. Planned route legs are drawn as dashed lines in
-colors distinct from swisstopo's hiking-path difficulty colors so the underlying
-trail categories remain visible. Each route leg in the result list includes a
-matching dashed color swatch.
-
-Hut markers are interactive in both the default all-huts view and selected-route
-view. Hovering or clicking a hut marker shows the hut name and altitude when the
-hut dataset provides an elevation value.
-
-The current elevation-change filter uses `ascent_m + descent_m` for each day.
-Results are assembled from the SQLite `routes` table and shown as candidate
-itineraries. The API ranks matching itineraries by how closely each day's hiking
-time matches the midpoint of the requested time range. For example, a 4 to 8
-hour input targets 6 hours per day, and routes with daily legs closest to 6
-hours appear first.
-
-For the longer-term cross-platform app direction, the UI should move toward an
-Ionic React frontend with Capacitor. Ionic provides mobile-ready web components
-for responsive browser use, and Capacitor can later package the same web app for
-iOS and Android. A Windows desktop package can be added later with a desktop web
-wrapper such as Tauri or Electron while keeping the API and route database model
-unchanged.
-
-### Local planner
-
-- Read the precomputed SQLite route database.
-- Build a hut graph where nodes are huts and edges are feasible daily hikes.
-- Search for multiday itineraries that satisfy user constraints.
-
-### Later
-
-- Wrap the planner in FastAPI.
-- Add a web UI and map.
-- Deploy on one low-cost server.
-- Convert the web UI to a PWA for mobile and desktop installation.
-
-## Development principles
-
-- Keep business logic pure Python.
-- Keep data formats simple and reproducible.
-- Make the prototype testable without a web server.
+- Keep business logic pure Python (`planner.py` is testable without a web server).
+- Keep data formats compact, normalized, and reproducible.
 - Avoid paid APIs during local development.

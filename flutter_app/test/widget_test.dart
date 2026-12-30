@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viamontana_app/models/models.dart';
@@ -14,9 +18,15 @@ class _FakeApiClient extends ViaMontanaApiClient {
   String? lastNextHutsMaxCategory;
   String? lastSearchMaxCategory;
   List<String> lastExcludedHuts = const [];
+  bool failInitialLoadOnce = false;
 
   @override
-  Future<List<HutMarker>> fetchHutMarkers() async => const [
+  Future<List<HutMarker>> fetchHutMarkers() async {
+    if (failInitialLoadOnce) {
+      failInitialLoadOnce = false;
+      throw TimeoutException('Request timed out');
+    }
+    return const [
         HutMarker(
           hut: 'Segneshütte',
           latitude: 46.867668,
@@ -36,6 +46,7 @@ class _FakeApiClient extends ViaMontanaApiClient {
           altitudeM: 2800,
         ),
       ];
+  }
 
   @override
   Future<Set<String>> fetchAccessHuts() async =>
@@ -393,5 +404,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enable Alpinwanderweg (T4–T6)?'), findsNothing);
     expect(find.text('Alpinwanderweg (T4–T6)'), findsOneWidget);
+  });
+
+  test('ViaMontanaApiClient throws TimeoutException when request hangs', () async {
+    final hangingClient = MockClient(
+      (_) => Completer<http.Response>().future,
+    );
+    final api = ViaMontanaApiClient(
+      baseUrl: 'http://127.0.0.1:8000',
+      client: hangingClient,
+      requestTimeout: const Duration(milliseconds: 50),
+    );
+    await expectLater(
+      api.fetchHutMarkers(),
+      throwsA(isA<TimeoutException>()),
+    );
+    api.dispose();
+  });
+
+  testWidgets('HomeScreen shows Retry on initial load timeout and recovers', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient()..failInitialLoadOnce = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: fakeApi,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Loading alpine huts…'), findsNothing);
+    expect(find.text('Failed to load huts'), findsOneWidget);
+    expect(find.text('Retry'), findsWidgets);
+
+    await tester.tap(find.text('Retry').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Failed to load huts'), findsNothing);
+    expect(find.textContaining('Could not connect to API'), findsNothing);
   });
 }

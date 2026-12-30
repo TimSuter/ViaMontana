@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ class ViaMontanaApiClient {
   ViaMontanaApiClient({
     String? baseUrl,
     http.Client? client,
+    this.requestTimeout = const Duration(seconds: 15),
   })  : baseUrl = baseUrl ??
             const String.fromEnvironment(
               'API_BASE_URL',
@@ -17,6 +19,18 @@ class ViaMontanaApiClient {
 
   final String baseUrl;
   final http.Client _client;
+  final Duration requestTimeout;
+
+  Future<http.Response> _get(Uri uri) {
+    return _client.get(uri).timeout(
+          requestTimeout,
+          onTimeout: () => throw TimeoutException(
+            'Request to $baseUrl timed out after ${requestTimeout.inSeconds}s. '
+            'Make sure the backend server is running and responsive.',
+            requestTimeout,
+          ),
+        );
+  }
 
   Uri _uri(String path, [Map<String, dynamic>? queryParameters]) {
     final normalizedBase = baseUrl.endsWith('/')
@@ -32,7 +46,7 @@ class ViaMontanaApiClient {
   }
 
   Future<List<HutMarker>> fetchHutMarkers() async {
-    final response = await _client.get(_uri('/api/hut-markers'));
+    final response = await _get(_uri('/api/hut-markers'));
     _ensureOk(response);
     final data = jsonDecode(response.body) as List<dynamic>;
     return data
@@ -41,7 +55,7 @@ class ViaMontanaApiClient {
   }
 
   Future<Set<String>> fetchAccessHuts() async {
-    final response = await _client.get(_uri('/api/access-huts'));
+    final response = await _get(_uri('/api/access-huts'));
     _ensureOk(response);
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     return (data['huts'] as List<dynamic>).cast<String>().toSet();
@@ -67,7 +81,7 @@ class ViaMontanaApiClient {
       'include_suggestions': includeSuggestions.toString(),
       if (excludedHuts.isNotEmpty) 'excluded_huts': excludedHuts,
     };
-    final response = await _client.get(_uri('/api/next-huts', params));
+    final response = await _get(_uri('/api/next-huts', params));
     _ensureOk(response);
     final data = jsonDecode(response.body) as List<dynamic>;
     return data
@@ -79,7 +93,7 @@ class ViaMontanaApiClient {
     required String hut,
     required String direction,
   }) async {
-    final response = await _client.get(
+    final response = await _get(
       _uri('/api/access-leg', {'hut': hut, 'direction': direction}),
     );
     if (response.statusCode == 404) return null;
@@ -98,7 +112,7 @@ class ViaMontanaApiClient {
     int limit = 25,
     bool includeGeometry = true,
   }) async {
-    final response = await _client.get(
+    final response = await _get(
       _uri('/api/search', {
         'start_hut': startHut,
         'days': days.toString(),

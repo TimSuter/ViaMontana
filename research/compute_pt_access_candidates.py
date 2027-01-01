@@ -6,8 +6,10 @@ from pathlib import Path
 
 import geopandas as gpd
 import networkx as nx
+import numpy as np
 import pandas as pd
 from pyproj import Transformer
+from scipy.sparse.csgraph import dijkstra as scipy_dijkstra
 from scipy.spatial import cKDTree
 from shapely.geometry import Point
 
@@ -16,8 +18,10 @@ from find_hiking_routes import (
     GRAPH_SCHEMA_VERSION,
     METRIC_CRS,
     WGS84_CRS,
+    build_routing_index,
     hiking_category_label,
     path_stats,
+    reconstruct_path_indices,
 )
 
 
@@ -71,12 +75,12 @@ def load_stops(huts: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     )
 
 
-def nearest_graph_nodes(graph: nx.DiGraph, points: gpd.GeoSeries) -> tuple[list, list[float]]:
-    node_ids = list(graph.nodes)
-    node_xy = [(graph.nodes[node]["x"], graph.nodes[node]["y"]) for node in node_ids]
-    tree = cKDTree(node_xy)
-    distances, positions = tree.query([(point.x, point.y) for point in points])
-    return [node_ids[int(pos)] for pos in positions], [float(distance) for distance in distances]
+def nearest_graph_indices(
+    tree: cKDTree, points: gpd.GeoSeries
+) -> tuple[list[int], list[float]]:
+    query_xy = np.array([(point.x, point.y) for point in points], dtype=np.float64)
+    distances, positions = tree.query(query_xy)
+    return [int(pos) for pos in positions], [float(distance) for distance in distances]
 
 
 def main():
@@ -105,10 +109,15 @@ def main():
     stops_m = stops.to_crs(METRIC_CRS)
     print(f"Loaded {len(huts)} included huts and {len(stops)} filtered PT stop points.", flush=True)
 
-    stop_nodes, stop_snap_m = nearest_graph_nodes(graph, stops_m.geometry)
+    routing_index = build_routing_index(graph)
+    # Transposed CSR lets one Dijkstra from hut_idx find exact shortest stop -> hut paths for all stops.
+    csr_transposed = routing_index.csr.T.tocsr()
+    node_tree = cKDTree(np.column_stack((routing_index.node_x, routing_index.node_y)))
+
+    stop_node_indices, stop_snap_m = nearest_graph_indices(node_tree, stops_m.geometry)
     stops = stops.reset_index(drop=True)
     stops_m = stops_m.reset_index(drop=True)
-    stops["graph_node"] = stop_nodes
+    stops["graph_idx"] = stop_node_indices
     stops["snap_m"] = stop_snap_m
     stops = stops[stops["snap_m"] <= MAX_SNAP_M].copy()
     stops_m = stops_m.loc[stops.index].copy()
@@ -116,7 +125,7 @@ def main():
     stops_m = stops_m.reset_index(drop=True)
     print(f"Kept {len(stops)} PT stop points within {MAX_SNAP_M:g} m of the hiking graph.", flush=True)
 
-    hut_nodes, hut_snap_m = nearest_graph_nodes(graph, huts_m.geometry)
+    hut_node_indices, hut_snap_m = nearest_graph_indices(node_tree, huts_m.geometry)
     huts = huts.reset_index(drop=True)
     huts_m = huts_m.reset_index(drop=True)
     stop_xy = [(point.x, point.y) for point in stops_m.geometry]
@@ -149,7 +158,7 @@ def main():
 
         for i, hut in huts.iloc[args.start :].iterrows():
             hut_name = hut["name"]
-            hut_node = hut_nodes[i]
+            hut_idx = hut_node_indices[i]
             hx, hy = huts_m.geometry.iloc[i].x, huts_m.geometry.iloc[i].y
             candidate_positions = stop_tree.query_ball_point(
                 (hx, hy),
@@ -173,23 +182,24 @@ def main():
                 )
                 continue
 
+            max_seconds = MAX_HOURS * 3600.0
+            distances, predecessors = scipy_dijkstra(
+                csr_transposed,
+                directed=True,
+                indices=hut_idx,
+                limit=max_seconds,
+                return_predecessors=True,
+            )
+
             best = None
             for stop_pos in candidate_positions:
                 stop = stops.iloc[stop_pos]
-                stop_node = stop["graph_node"]
-                try:
-                    duration_seconds, path_stop_to_hut = nx.bidirectional_dijkstra(
-                        graph,
-                        stop_node,
-                        hut_node,
-                        weight="seconds",
-                    )
-                except (nx.NetworkXNoPath, nx.NodeNotFound):
-                    continue
-                if duration_seconds > MAX_HOURS * 3600:
+                stop_idx = int(stop["graph_idx"])
+                duration_seconds = float(distances[stop_idx])
+                if not math.isfinite(duration_seconds) or duration_seconds > max_seconds:
                     continue
                 if best is None or duration_seconds < best[0]:
-                    best = (duration_seconds, stop, path_stop_to_hut)
+                    best = (duration_seconds, stop, stop_idx)
 
             if best is None:
                 writer.writerow(
@@ -209,7 +219,11 @@ def main():
                 f.flush()
                 continue
 
-            _, stop, path_stop_to_hut = best
+            _, stop, stop_idx = best
+            # Reconstructing hut_idx -> stop_idx in csr_transposed and reversing gives stop_idx -> hut_idx in graph.
+            rev_indices = reconstruct_path_indices(predecessors, hut_idx, stop_idx)
+            assert rev_indices is not None
+            path_stop_to_hut = [routing_index.node_ids[idx] for idx in reversed(rev_indices)]
             distance_km, duration_h, ascent_m, descent_m, max_rank, difficulty_status = path_stats(
                 graph,
                 path_stop_to_hut,

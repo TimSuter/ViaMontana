@@ -24,6 +24,7 @@ from find_hiking_routes import (
     DEFAULT_ZIP,
     SWISSTOPO_WANDERWEGE_URL,
     build_routes_for_source,
+    build_routing_index,
     hut_points_metric,
     load_or_build_graph,
     nearest_graph_nodes,
@@ -310,8 +311,13 @@ def main() -> None:
 
     graph = load_or_build_graph(args)
 
+    log("Building compact CSR routing index.")
+    routing_index = build_routing_index(graph)
+
     log("Snapping included huts to the trail graph.")
-    snapped_nodes = nearest_graph_nodes(graph, hut_points_metric(huts))
+    snapped_nodes = nearest_graph_nodes(
+        graph, hut_points_metric(huts), routing_index=routing_index
+    )
 
     source_indices = huts.index.astype(int).tolist()
     total_routes = 0
@@ -330,6 +336,7 @@ def main() -> None:
             min_hours=args.min_hours,
             neighbor_radius_km=args.neighbor_radius_km,
             snapped_nodes=snapped_nodes,
+            routing_index=routing_index,
         )
         total_deduped += write_routes(
             args.database, routes, hut_ids, simplify_tolerance_m=args.simplify_tolerance_m

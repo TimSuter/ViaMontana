@@ -25,6 +25,14 @@ if (-not (Test-Path $Python)) {
     throw "Virtual environment Python not found at '$Python'."
 }
 
+$powerHelper = Add-Type -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+public static extern uint SetThreadExecutionState(uint esFlags);
+'@ -Name "ViaMontanaPowerState" -Namespace "Win32" -PassThru
+
+$ES_CONTINUOUS = [uint32]2147483648          # 0x80000000
+$ES_CONTINUOUS_SYSTEM = [uint32]2147483649   # 0x80000001 (ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+
 function Invoke-Step {
     param(
         [string]$Label,
@@ -50,8 +58,25 @@ function Invoke-Step {
 }
 
 $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
+$currentProcess = [System.Diagnostics.Process]::GetCurrentProcess()
+$originalPriority = $currentProcess.PriorityClass
+$awakeActive = $false
+
 Push-Location $RepoRoot
 try {
+    # Prevent Windows from sleeping while still allowing the screen to lock/turn off.
+    if ($powerHelper::SetThreadExecutionState($ES_CONTINUOUS_SYSTEM) -ne 0) {
+        $awakeActive = $true
+        Write-Host "System sleep inhibited for the duration of this rebuild." -ForegroundColor DarkGray
+    }
+    try {
+        $currentProcess.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal
+        Write-Host "Process priority set to AboveNormal (inherited by Python steps)." -ForegroundColor DarkGray
+    }
+    catch {
+        Write-Host "Could not raise process priority; continuing with default priority." -ForegroundColor DarkYellow
+    }
+
     $targetDb = Join-Path $RepoRoot "data\viamontana.sqlite"
     $backupDb = Join-Path $RepoRoot "data\viamontana.sqlite.bak"
     $buildDb = if ($Clean) { Join-Path $RepoRoot "data\viamontana.sqlite.new" } else { $targetDb }
@@ -98,5 +123,12 @@ try {
     Write-Host "All 3 rebuild steps succeeded in $($totalSw.Elapsed.ToString('hh\:mm\:ss'))." -ForegroundColor Green
 }
 finally {
+    if ($awakeActive) {
+        [void]$powerHelper::SetThreadExecutionState($ES_CONTINUOUS)
+    }
+    try {
+        $currentProcess.PriorityClass = $originalPriority
+    }
+    catch {}
     Pop-Location
 }

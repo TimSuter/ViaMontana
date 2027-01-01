@@ -88,11 +88,28 @@ class _FitnessLevelSelectorState extends State<FitnessLevelSelector> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Leisurely', style: captionStyle),
-              Text('Standard', style: captionStyle),
-              Text('Fast', style: captionStyle),
+              Expanded(
+                child: Text(
+                  'Leisurely',
+                  style: captionStyle,
+                  textAlign: TextAlign.left,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  'Standard',
+                  style: captionStyle,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  'Fast',
+                  style: captionStyle,
+                  textAlign: TextAlign.right,
+                ),
+              ),
             ],
           ),
         ),

@@ -162,7 +162,9 @@ data/viamontana.sqlite
 ### 1. Full Database Rebuild Script (`rebuild_database.ps1`)
 
 To rebuild the trail graph, hut-to-hut routes, and public-transport access
-routes in one command on Windows PowerShell:
+routes in one command on Windows PowerShell (while inhibiting Windows sleep and
+running at `AboveNormal` priority so locking the screen does not throttle the
+build):
 
 ```powershell
 # Clean rebuild into a fresh SQLite file (backs up previous DB to .bak on success):
@@ -180,7 +182,9 @@ You can also run each step manually as shown below.
 swisstopo `swissTLM3D Wanderwege` GeoPackage (automatically downloaded and
 cached as a NetworkX graph in `data/swisstopo_wanderwege/`, schema v4) to
 populate the `huts`, `routes`, `geometries`, and `metadata` tables in
-`data/viamontana.sqlite`.
+`data/viamontana.sqlite`. Shortest paths are computed with a compact
+`scipy.sparse.csgraph.dijkstra` CSR index for low memory usage and fast
+execution.
 
 Default generation command:
 
@@ -195,7 +199,7 @@ Default constraints:
 - nearest-neighbor hut radius: `30` km
 - hiking-time model: calibrated Tobler (`--tobler-max-speed-kmh 5.0`)
 - geometry simplification: `--simplify-tolerance-m 20.0` (in meters; `0` disables simplification)
-- included huts only: `include_in_evaluation == 1`
+- included huts only: `include_in_evaluation == 1` (when `--inclusion-csv` is passed, any enabled hut in the CSV missing from `my_geodataframe.pkl`, such as manually added huts, is automatically appended from its CSV coordinates)
 
 Useful options:
 

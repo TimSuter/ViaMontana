@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import datetime as dt
+from functools import lru_cache
 import json
 import math
 import pickle
@@ -13,11 +15,14 @@ from typing import Any
 import folium
 import geopandas as gpd
 import networkx as nx
+import numpy as np
 import pandas as pd
 import pyogrio
 import requests
 from branca.element import MacroElement, Template
 from pyproj import Transformer
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra as scipy_dijkstra
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, MultiLineString
 from shapely import wkt
@@ -521,22 +526,101 @@ def load_or_build_graph(args: argparse.Namespace) -> nx.DiGraph:
     return graph
 
 
+@dataclass(frozen=True)
+class RoutingGraphIndex:
+    """Compact CSR representation of the NetworkX trail graph for C-speed Dijkstra."""
+
+    node_ids: list[Any]
+    node_to_idx: dict[Any, int]
+    node_x: np.ndarray
+    node_y: np.ndarray
+    csr: csr_matrix
+
+
+def build_routing_index(graph: nx.DiGraph) -> RoutingGraphIndex:
+    """Build a compact scipy CSR matrix from a NetworkX trail DiGraph."""
+    num_nodes = graph.number_of_nodes()
+    num_edges = graph.number_of_edges()
+    print(
+        f"Building CSR routing index for {num_nodes} nodes and {num_edges} directed edges.",
+        flush=True,
+    )
+    node_ids = list(graph.nodes)
+    node_to_idx = {node: idx for idx, node in enumerate(node_ids)}
+    node_x = np.empty(num_nodes, dtype=np.float64)
+    node_y = np.empty(num_nodes, dtype=np.float64)
+    for idx, node in enumerate(node_ids):
+        attrs = graph.nodes[node]
+        node_x[idx] = float(attrs["x"])
+        node_y[idx] = float(attrs["y"])
+
+    rows = np.empty(num_edges, dtype=np.int32)
+    cols = np.empty(num_edges, dtype=np.int32)
+    weights = np.empty(num_edges, dtype=np.float64)
+    for edge_idx, (u, v, data) in enumerate(graph.edges(data=True)):
+        rows[edge_idx] = node_to_idx[u]
+        cols[edge_idx] = node_to_idx[v]
+        # scipy.sparse.csgraph treats 0.0 as absent edge; clamp strictly positive.
+        weights[edge_idx] = max(float(data["seconds"]), 1e-9)
+
+    csr = csr_matrix((weights, (rows, cols)), shape=(num_nodes, num_nodes), dtype=np.float64)
+    print("Finished building CSR routing index.", flush=True)
+    return RoutingGraphIndex(
+        node_ids=node_ids,
+        node_to_idx=node_to_idx,
+        node_x=node_x,
+        node_y=node_y,
+        csr=csr,
+    )
+
+
+def reconstruct_path_indices(
+    predecessors: np.ndarray,
+    source_idx: int,
+    dest_idx: int,
+) -> list[int] | None:
+    """Reconstruct node indices from source_idx to dest_idx using a scipy predecessor array."""
+    if dest_idx == source_idx:
+        return [source_idx]
+    if predecessors[dest_idx] < 0:
+        return None
+    path_indices: list[int] = []
+    curr = int(dest_idx)
+    while curr >= 0:
+        path_indices.append(curr)
+        if curr == source_idx:
+            path_indices.reverse()
+            return path_indices
+        curr = int(predecessors[curr])
+    return None
+
+
 def hut_points_metric(huts: gpd.GeoDataFrame) -> gpd.GeoSeries:
     return huts.to_crs(METRIC_CRS).geometry.representative_point()
 
 
-def nearest_graph_nodes(graph: nx.DiGraph, points: gpd.GeoSeries) -> dict[int, tuple[int, float]]:
-    print(f"Building nearest-node index for {graph.number_of_nodes()} graph nodes.")
-    node_ids = list(graph.nodes)
-    node_xy = [(graph.nodes[node]["x"], graph.nodes[node]["y"]) for node in node_ids]
+def nearest_graph_nodes(
+    graph: nx.DiGraph,
+    points: gpd.GeoSeries,
+    routing_index: RoutingGraphIndex | None = None,
+) -> dict[int, tuple[Any, float]]:
+    if routing_index is not None:
+        node_ids = routing_index.node_ids
+        node_xy = np.column_stack((routing_index.node_x, routing_index.node_y))
+    else:
+        node_ids = list(graph.nodes)
+        node_xy = np.array(
+            [(graph.nodes[node]["x"], graph.nodes[node]["y"]) for node in node_ids],
+            dtype=np.float64,
+        )
+    print(f"Building nearest-node index for {len(node_ids)} graph nodes.")
     tree = cKDTree(node_xy)
 
     print(f"Snapping {len(points)} huts to nearest trail graph nodes.")
-    result: dict[int, tuple[int, float]] = {}
-    for count, (index, point) in enumerate(points.items(), start=1):
-        if count % 250 == 0:
-            print(f"Snapped {count}/{len(points)} huts.")
-        distance_m, node_pos = tree.query((point.x, point.y))
+    query_xy = np.array([(point.x, point.y) for point in points], dtype=np.float64)
+    distances, positions = tree.query(query_xy)
+    result: dict[int, tuple[Any, float]] = {}
+    for index, distance_m, node_pos in zip(points.index, distances, positions):
         result[int(index)] = (node_ids[int(node_pos)], float(distance_m))
     print("Finished snapping huts to graph.")
     return result
@@ -582,15 +666,25 @@ def path_stats(graph: nx.DiGraph, path: list[Any]) -> tuple[float, float, float,
     )
 
 
+@lru_cache(maxsize=1)
+def _metric_to_wgs84_transformer() -> Transformer:
+    return Transformer.from_crs(METRIC_CRS, WGS84_CRS, always_xy=True)
+
+
 def path_wgs84(graph: nx.DiGraph, path: list[Any]) -> LineString:
-    transformer = Transformer.from_crs(METRIC_CRS, WGS84_CRS, always_xy=True)
-    coordinates = []
-    for node in path:
-        x = graph.nodes[node]["x"]
-        y = graph.nodes[node]["y"]
-        lon, lat = transformer.transform(x, y)
-        coordinates.append((lon, lat))
-    return LineString(coordinates)
+    transformer = _metric_to_wgs84_transformer()
+    xs = np.fromiter(
+        (graph.nodes[node]["x"] for node in path),
+        dtype=np.float64,
+        count=len(path),
+    )
+    ys = np.fromiter(
+        (graph.nodes[node]["y"] for node in path),
+        dtype=np.float64,
+        count=len(path),
+    )
+    lons, lats = transformer.transform(xs, ys)
+    return LineString(np.column_stack((lons, lats)))
 
 
 def build_routes_for_source(
@@ -601,22 +695,31 @@ def build_routes_for_source(
     min_hours: float,
     neighbor_radius_km: float,
     snapped_nodes: dict[int, tuple[Any, float]],
+    routing_index: RoutingGraphIndex | None = None,
 ) -> list[dict[str, Any]]:
+    if routing_index is None:
+        routing_index = build_routing_index(graph)
+
     source_hut = huts.loc[source_index]
     nearby = nearest_huts(huts, source_hut, neighbor_radius_km)
     source_node, source_snap_m = snapped_nodes[source_index]
+    source_idx = routing_index.node_to_idx[source_node]
+    max_seconds = max_hours * 3600.0
+    min_seconds = min_hours * 3600.0
 
     print(
         f"Running Dijkstra from {source_hut.get('name')} to "
         f"{len(nearby) - 1} nearby huts within {neighbor_radius_km:g} km."
     )
-    durations, paths = nx.single_source_dijkstra(
-        graph,
-        source_node,
-        cutoff=max_hours * 3600,
-        weight="seconds",
+    distances, predecessors = scipy_dijkstra(
+        routing_index.csr,
+        directed=True,
+        indices=source_idx,
+        limit=max_seconds,
+        return_predecessors=True,
     )
-    print(f"Dijkstra reached {len(durations)} graph nodes within {max_hours:g} hours.")
+    reached_count = int(np.isfinite(distances).sum())
+    print(f"Dijkstra reached {reached_count} graph nodes within {max_hours:g} hours.")
 
     rows: list[dict[str, Any]] = []
     for count, (destination_index, destination_hut) in enumerate(nearby.iterrows(), start=1):
@@ -626,10 +729,18 @@ def build_routes_for_source(
             continue
 
         destination_node, destination_snap_m = snapped_nodes[int(destination_index)]
-        if destination_node not in paths:
+        dest_idx = routing_index.node_to_idx[destination_node]
+        duration_s = float(distances[dest_idx])
+        if not math.isfinite(duration_s) or duration_s > max_seconds + 1e-3:
+            continue
+        if duration_s < min_seconds - 1e-3:
             continue
 
-        path = paths[destination_node]
+        path_indices = reconstruct_path_indices(predecessors, source_idx, dest_idx)
+        if path_indices is None:
+            continue
+        path = [routing_index.node_ids[idx] for idx in path_indices]
+
         distance_km, duration_h, ascent_m, descent_m, max_category_rank, difficulty_status = path_stats(graph, path)
         if not min_hours <= duration_h <= max_hours:
             continue
@@ -665,7 +776,8 @@ def build_route_table(
     neighbor_radius_km: float,
 ) -> pd.DataFrame:
     print("Preparing hut snap points.")
-    snapped_nodes = nearest_graph_nodes(graph, hut_points_metric(huts))
+    routing_index = build_routing_index(graph)
+    snapped_nodes = nearest_graph_nodes(graph, hut_points_metric(huts), routing_index=routing_index)
     rows: list[dict[str, Any]] = []
 
     for count, source_index in enumerate(source_indices, start=1):
@@ -679,6 +791,7 @@ def build_route_table(
                 min_hours,
                 neighbor_radius_km,
                 snapped_nodes,
+                routing_index=routing_index,
             )
         )
 
@@ -915,7 +1028,8 @@ def build_multiday_itineraries(
         raise ValueError("--min-nights-between-same-hut must be at least 0.")
 
     print("Preparing hut snap points.")
-    snapped_nodes = nearest_graph_nodes(graph, hut_points_metric(huts))
+    routing_index = build_routing_index(graph)
+    snapped_nodes = nearest_graph_nodes(graph, hut_points_metric(huts), routing_index=routing_index)
     leg_cache: dict[int, list[dict[str, Any]]] = {}
 
     def legs_from(source_index: int) -> list[dict[str, Any]]:
@@ -929,6 +1043,7 @@ def build_multiday_itineraries(
                 min_hours,
                 neighbor_radius_km,
                 snapped_nodes,
+                routing_index=routing_index,
             )
         else:
             print(f"Reusing cached day-leg options from: {huts.loc[source_index].get('name')}")

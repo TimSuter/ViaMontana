@@ -6,6 +6,7 @@ from pathlib import Path
 import folium
 import geopandas as gpd
 import pandas as pd
+from shapely.geometry import Point
 
 
 DEFAULT_HUT_NAME = "Vermigel Hütte"
@@ -116,21 +117,85 @@ def filter_huts_by_inclusion_csv(
     path: Path,
     include_column: str = HUT_INCLUSION_COLUMN,
 ) -> gpd.GeoDataFrame:
-    selections = pd.read_csv(path)
+    selections = pd.read_csv(path, encoding="utf-8-sig")
     if include_column not in selections.columns:
         raise ValueError(f"{path} must contain an {include_column!r} column.")
 
-    included = selections[truthy_inclusion_mask(selections[include_column])]
+    included = selections[truthy_inclusion_mask(selections[include_column])].copy()
     if "hut_index" in included.columns:
-        hut_indices = pd.to_numeric(included["hut_index"], errors="coerce").dropna().astype(int)
-        result = gdf[gdf.index.isin(hut_indices)]
+        parsed_indices = pd.to_numeric(included["hut_index"], errors="coerce")
+        valid_indices = parsed_indices.dropna().astype(int)
+        result = gdf[gdf.index.isin(valid_indices)].copy()
+        missing_mask = ~parsed_indices.isin(gdf.index)
+        missing_rows = included[missing_mask]
     elif "name" in included.columns:
         names = set(included["name"].dropna().astype(str))
-        result = gdf[gdf["name"].astype(str).isin(names)]
+        result = gdf[gdf["name"].astype(str).isin(names)].copy()
+        existing_names = set(result["name"].dropna().astype(str))
+        missing_rows = included[~included["name"].astype(str).isin(existing_names)]
     else:
         raise ValueError(f"{path} must contain either a 'hut_index' or 'name' column.")
 
-    return result
+    if missing_rows.empty:
+        return result
+
+    if "latitude" not in missing_rows.columns or "longitude" not in missing_rows.columns:
+        return result
+
+    lat_series = pd.to_numeric(missing_rows["latitude"], errors="coerce")
+    lon_series = pd.to_numeric(missing_rows["longitude"], errors="coerce")
+    valid_geo = lat_series.notna() & lon_series.notna()
+    if not valid_geo.any():
+        return result
+
+    extra_rows = missing_rows[valid_geo].copy()
+    extra_lats = lat_series[valid_geo]
+    extra_lons = lon_series[valid_geo]
+
+    next_idx = (
+        max(
+            int(result.index.max()) if len(result) > 0 else -1,
+            int(gdf.index.max()) if len(gdf) > 0 else -1,
+        )
+        + 1
+    )
+    assigned_indices: list[int] = []
+    used_indices = set(result.index.tolist())
+    for _, row in extra_rows.iterrows():
+        raw_idx = pd.to_numeric(row.get("hut_index"), errors="coerce")
+        if pd.notna(raw_idx) and int(raw_idx) not in used_indices:
+            idx = int(raw_idx)
+        else:
+            while next_idx in used_indices:
+                next_idx += 1
+            idx = next_idx
+            next_idx += 1
+        used_indices.add(idx)
+        assigned_indices.append(idx)
+
+    geom_col = gdf.geometry.name
+    extra_data: dict[str, list[object]] = {}
+    for col in gdf.columns:
+        if col == geom_col:
+            continue
+        if col in extra_rows.columns:
+            extra_data[col] = extra_rows[col].tolist()
+        else:
+            extra_data[col] = [pd.NA] * len(extra_rows)
+
+    extra_gdf = gpd.GeoDataFrame(
+        extra_data,
+        index=pd.Index(assigned_indices, name=gdf.index.name),
+        geometry=[Point(float(lon), float(lat)) for lon, lat in zip(extra_lons, extra_lats)],
+        crs=WGS84_CRS,
+    )
+    if geom_col != "geometry":
+        extra_gdf = extra_gdf.rename_geometry(geom_col)
+    if gdf.crs is not None and str(gdf.crs) != WGS84_CRS:
+        extra_gdf = extra_gdf.to_crs(gdf.crs)
+
+    combined = pd.concat([result, extra_gdf], ignore_index=False)
+    return gpd.GeoDataFrame(combined, geometry=geom_col, crs=gdf.crs)
 
 
 def write_hut_inclusion_template(gdf: gpd.GeoDataFrame, path: Path) -> None:

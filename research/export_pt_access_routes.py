@@ -13,7 +13,9 @@ import sqlite3
 from pathlib import Path
 
 import networkx as nx
+import numpy as np
 from pyproj import Transformer
+from scipy.sparse.csgraph import dijkstra as scipy_dijkstra
 from scipy.spatial import cKDTree
 
 from db_schema import (
@@ -32,8 +34,10 @@ from find_hiking_routes import (
     GRAPH_SCHEMA_VERSION,
     METRIC_CRS,
     WGS84_CRS,
+    build_routing_index,
     path_stats,
     path_wgs84,
+    reconstruct_path_indices,
 )
 from geometry_codec import DEFAULT_SIMPLIFY_TOLERANCE_M, simplify_and_encode
 
@@ -75,8 +79,8 @@ def main() -> None:
             "fill_hiking_route_database.py."
         )
 
-    nodes = list(graph)
-    tree = cKDTree([(graph.nodes[node]["x"], graph.nodes[node]["y"]) for node in nodes])
+    routing_index = build_routing_index(graph)
+    tree = cKDTree(np.column_stack((routing_index.node_x, routing_index.node_y)))
     transformer = Transformer.from_crs(WGS84_CRS, METRIC_CRS, always_xy=True)
 
     args.database.parent.mkdir(parents=True, exist_ok=True)
@@ -117,22 +121,45 @@ def main() -> None:
                     for prefix in ("pt_stop", "hut")
                 ]
                 _, positions = tree.query(coordinates)
-                try:
-                    _, path = nx.bidirectional_dijkstra(
-                        graph, nodes[int(positions[0])], nodes[int(positions[1])], weight="seconds"
+                stop_idx, hut_idx = int(positions[0]), int(positions[1])
+                expected_h = _opt_float(row, "duration_h")
+                limit_s = (
+                    expected_h * 3600.0 * 1.05 + 60.0
+                    if expected_h is not None
+                    else 18.0 * 3600.0
+                )
+                _, predecessors = scipy_dijkstra(
+                    routing_index.csr,
+                    directed=True,
+                    indices=stop_idx,
+                    limit=limit_s,
+                    return_predecessors=True,
+                )
+                path_indices = reconstruct_path_indices(predecessors, stop_idx, hut_idx)
+                if path_indices is None:
+                    # Retry without tight limit in case snapped endpoint shifted slightly.
+                    _, predecessors = scipy_dijkstra(
+                        routing_index.csr,
+                        directed=True,
+                        indices=stop_idx,
+                        limit=18.0 * 3600.0,
+                        return_predecessors=True,
                     )
-                    if len(path) > 1:
-                        line = path_wgs84(graph, path)
-                        blob = simplify_and_encode(
-                            list(line.coords), tolerance_m=args.simplify_tolerance_m
-                        )
-                        geometry_id = insert_geometry(connection, blob, encoding="polyline5")
-                        stats = path_stats(graph, list(reversed(path)))
-                        exit_duration_h = round(float(stats[1]), 2)
-                    else:
-                        status = "no_mapped_walking_segment"
-                except (nx.NetworkXNoPath, nx.NodeNotFound):
+                    path_indices = reconstruct_path_indices(predecessors, stop_idx, hut_idx)
+
+                if path_indices is None:
                     status = "no_connected_route"
+                elif len(path_indices) > 1:
+                    path = [routing_index.node_ids[idx] for idx in path_indices]
+                    line = path_wgs84(graph, path)
+                    blob = simplify_and_encode(
+                        list(line.coords), tolerance_m=args.simplify_tolerance_m
+                    )
+                    geometry_id = insert_geometry(connection, blob, encoding="polyline5")
+                    stats = path_stats(graph, list(reversed(path)))
+                    exit_duration_h = round(float(stats[1]), 2)
+                else:
+                    status = "no_mapped_walking_segment"
 
             arrival_duration_h = _opt_float(row, "duration_h")
             distance_km = _opt_float(row, "distance_km")

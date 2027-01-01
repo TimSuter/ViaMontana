@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from db_schema import DEFAULT_DATABASE_PATH
@@ -25,18 +25,14 @@ from planner import (
     RouteLeg,
     SearchResponse,
     get_access_leg,
-    get_access_route_dict,
     get_next_huts,
-    get_route,
     list_access_huts,
     list_hut_markers,
-    list_huts,
     search_itineraries,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DATABASE = DEFAULT_DATABASE_PATH
-STATIC_DIR = BASE_DIR / "web"
 MEDIA_DIR = BASE_DIR / "media"
 
 app = FastAPI(title="ViaMontana API")
@@ -48,8 +44,6 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if MEDIA_DIR.exists():
     app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
 
@@ -89,23 +83,8 @@ def _validate_fitness_level(fitness_level: int) -> int:
 
 
 @app.get("/")
-def index() -> FileResponse:
-    index_path = STATIC_DIR / "index.html"
-    if not index_path.exists():
-        raise HTTPException(status_code=404, detail="Frontend not found.")
-    return FileResponse(index_path)
-
-
-@app.get("/about")
-def about() -> FileResponse:
-    return FileResponse(STATIC_DIR / "about.html")
-
-
-@app.get("/api/huts")
-def huts(
-    search: str = "", limit: Annotated[int, Query(ge=1, le=200)] = 50
-) -> dict[str, list[str]]:
-    return {"huts": _handle_db_call(list_huts, database_path(), search=search, limit=limit)}
+def root() -> dict[str, str]:
+    return {"name": "ViaMontana API", "status": "ok", "docs": "/docs"}
 
 
 @app.get("/api/access-huts")
@@ -113,48 +92,9 @@ def access_huts() -> dict[str, list[str]]:
     return {"huts": _handle_db_call(list_access_huts, database_path())}
 
 
-@app.get("/api/access-route")
-def access_route(
-    hut: str,
-    fitness_level: Annotated[
-        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
-    ] = DEFAULT_FITNESS_LEVEL,
-) -> dict:
-    _validate_fitness_level(fitness_level)
-    data = _handle_db_call(
-        get_access_route_dict, database_path(), hut, fitness_level=fitness_level
-    )
-    if data is None:
-        raise HTTPException(
-            status_code=404, detail="No access result is available for this hut."
-        )
-    return data
-
-
 @app.get("/api/hut-markers", response_model=list[HutMarker])
 def hut_markers() -> list[HutMarker]:
     return _handle_db_call(list_hut_markers, database_path())
-
-
-@app.get("/api/route", response_model=RouteLeg)
-def route(
-    start_hut: str,
-    destination_hut: str,
-    fitness_level: Annotated[
-        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
-    ] = DEFAULT_FITNESS_LEVEL,
-) -> RouteLeg:
-    _validate_fitness_level(fitness_level)
-    leg = _handle_db_call(
-        get_route,
-        database_path(),
-        start_hut,
-        destination_hut,
-        fitness_level=fitness_level,
-    )
-    if leg is None:
-        raise HTTPException(status_code=404, detail="Route not found.")
-    return leg
 
 
 @app.get("/api/next-huts", response_model=list[NextHut])
@@ -189,47 +129,6 @@ def next_huts(
         excluded_huts=excluded_huts,
         fitness_level=fitness_level,
     )
-
-
-@app.get("/api/exit-route")
-def exit_route(
-    hut: str,
-    fitness_level: Annotated[
-        int, Query(ge=MIN_FITNESS_LEVEL, le=MAX_FITNESS_LEVEL)
-    ] = DEFAULT_FITNESS_LEVEL,
-) -> dict:
-    """Backward-compatible exit route endpoint returning reversed geometry and exit duration."""
-    _validate_fitness_level(fitness_level)
-    data = (
-        access_route(hut)
-        if fitness_level == DEFAULT_FITNESS_LEVEL
-        else access_route(hut, fitness_level=fitness_level)
-    )
-    if not data.get("geometry_wkt"):
-        raise HTTPException(
-            status_code=404,
-            detail=(
-                "No mapped public transport exit is available for this hut. "
-                "Choose another hut or continue hiking."
-            ),
-        )
-    if data.get("exit_duration_h") is None:
-        raise HTTPException(status_code=503, detail="Public transport exit routes need to be prepared.")
-    from geometry_codec import decode_polyline, encode_polyline
-    from planner import coords_to_wkt
-
-    if data.get("geometry_polyline"):
-        coords = list(reversed(decode_polyline(data["geometry_polyline"])))
-        data["geometry_wkt"] = coords_to_wkt(coords)
-        data["geometry_polyline"] = encode_polyline(coords)
-    else:
-        from geometry_codec import parse_linestring_wkt
-
-        coords = list(reversed(parse_linestring_wkt(data["geometry_wkt"])))
-        data["geometry_wkt"] = coords_to_wkt(coords)
-    data["duration_h"] = data.pop("exit_duration_h")
-    data["ascent_m"], data["descent_m"] = data["descent_m"], data["ascent_m"]
-    return data
 
 
 @app.get("/api/access-leg", response_model=RouteLeg)

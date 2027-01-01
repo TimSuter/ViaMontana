@@ -55,14 +55,17 @@ def access_database(tmp_path, monkeypatch):
 
 def test_access_huts_include_results_without_paths(access_database):
     assert app.access_huts() == {"huts": ["Ridge hut", "Valley hut"]}
-    assert app.access_route("Valley hut")["geometry_wkt"].startswith("LINESTRING")
-    assert app.access_route("Valley hut")["geometry_polyline"]
-    assert app.access_route("Ridge hut")["geometry_wkt"] is None
+    leg = app.access_leg("Valley hut", "arrival")
+    assert leg.geometry_wkt.startswith("LINESTRING")
+    assert leg.geometry_polyline
+    with pytest.raises(HTTPException) as error:
+        app.access_leg("Ridge hut", "arrival")
+    assert error.value.status_code == 404
 
 
 def test_unknown_hut_uses_exact_parameterized_lookup(access_database):
     with pytest.raises(HTTPException) as error:
-        app.access_route("' OR 1=1 --")
+        app.access_leg("' OR 1=1 --", "arrival")
     assert error.value.status_code == 404
 
 

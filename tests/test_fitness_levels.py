@@ -129,7 +129,10 @@ def test_route_and_access_endpoints_scale_for_all_fitness_levels(
     assert fitness_duration_multiplier(level) == expected_mult
     assert scale_duration_h(4.0, level) == pytest.approx(round(4.0 * expected_mult, 3))
 
-    leg = app.route("A", "B", fitness_level=level)
+    from planner import get_route
+
+    leg = get_route(fitness_database, "A", "B", fitness_level=level)
+    assert leg is not None
     assert leg.duration_h == pytest.approx(round(4.5 * expected_mult, 3))
 
     arr = app.access_leg("A", "arrival", fitness_level=level)
@@ -137,13 +140,6 @@ def test_route_and_access_endpoints_scale_for_all_fitness_levels(
 
     dep = app.access_leg("A", "departure", fitness_level=level)
     assert dep.duration_h == pytest.approx(round(1.5 * expected_mult, 3))
-
-    acc_dict = app.access_route("A", fitness_level=level)
-    assert acc_dict["duration_h"] == pytest.approx(round(2.0 * expected_mult, 3))
-    assert acc_dict["exit_duration_h"] == pytest.approx(round(1.5 * expected_mult, 3))
-
-    exit_dict = app.exit_route("A", fitness_level=level)
-    assert exit_dict["duration_h"] == pytest.approx(round(1.5 * expected_mult, 3))
 
 
 def test_next_huts_filters_using_fitness_adjusted_durations(fitness_database):
@@ -181,10 +177,6 @@ def test_search_itineraries_filters_and_scales_all_legs_including_access(fitness
 
 @pytest.mark.parametrize("bad_level", [0, 6, -1])
 def test_invalid_fitness_level_raises_422(fitness_database, bad_level):
-    with pytest.raises(HTTPException) as err:
-        app.route("A", "B", fitness_level=bad_level)
-    assert err.value.status_code == 422
-
     with pytest.raises(HTTPException) as err:
         app.next_huts("A", fitness_level=bad_level)
     assert err.value.status_code == 422

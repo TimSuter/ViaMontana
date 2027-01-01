@@ -127,8 +127,6 @@ abstraction ready for mobile targets later.
 - **Flutter Frontend** (`flutter_app/`): Primary cross-platform Material Design 3
   app (Web first, with `android/` and `ios/` scaffolding) using `flutter_map`
   (OpenStreetMap and swisstopo + Wanderwege tile layers).
-- **Legacy Web Prototype** (`web/`): Earlier vanilla HTML/CSS/JS + Leaflet UI,
-  still served by FastAPI at `/` and `/static` until Flutter reaches full parity.
 - **Offline Data Pipeline** (`find_hiking_routes.py`,
   `fill_hiking_route_database.py`, `research/`): Builds the swisstopo NetworkX
   graph and populates `data/viamontana.sqlite`.
@@ -153,7 +151,7 @@ Start the FastAPI server:
 .\.venv\Scripts\uvicorn.exe app:app --reload
 ```
 
-The API runs at `http://127.0.0.1:8000` (and serves the legacy `web/` UI at `/`).
+The API runs at `http://127.0.0.1:8000` (interactive OpenAPI docs at `/docs`).
 
 If port `8000` is occupied by a stale Python process on Windows (`WinError 10013`),
 stop it or run on another port:

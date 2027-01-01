@@ -1,12 +1,11 @@
 # ViaMontana — Repo Map
 
-Hut-to-hut Swiss Alps hiking planner: FastAPI backend over a precomputed SQLite database, legacy vanilla `web/` prototype, and Material Design 3 Flutter frontend (`flutter_app/`).
+Hut-to-hut Swiss Alps hiking planner: FastAPI backend over a precomputed SQLite database and Material Design 3 Flutter frontend (`flutter_app/`).
 
 ## Folders
 - `/` — Python backend, DB builders, data scripts, and `pyproject.toml`.
 - `data/` — Runtime SQLite DB (`viamontana.sqlite`) and cached swisstopo trail network (`swisstopo_wanderwege/`).
 - `research/` — Offline public-transport (GTFS) access-route scripts and generated `hut_pt_access_candidates.csv`.
-- `web/` — Existing vanilla HTML/CSS/JS + Leaflet frontend (kept intact until Flutter reaches full parity).
 - `flutter_app/` — Material Design 3 Flutter app (Web first, with `android/` and `ios/` scaffolding) using `flutter_map`.
   - `lib/models/models.dart` — Typed DTOs, WKT fallback parser, and JS-safe polyline decoder.
   - `lib/services/api_client.dart` — REST client (`--dart-define=API_BASE_URL=...`, default `http://127.0.0.1:8000`).
@@ -20,7 +19,7 @@ Hut-to-hut Swiss Alps hiking planner: FastAPI backend over a precomputed SQLite 
 - `db_schema.py` — Normalized SQLite schema, integer enum codes, and `DEFAULT_DATABASE_PATH` (`data/viamontana.sqlite`).
 - `geometry_codec.py` — Google Encoded Polyline (precision 5) codec; runtime helpers use stdlib only.
 - `planner.py` — Pure-Python read-only query, routing, and Pydantic models (`RouteLeg`, `NextHut`, `HutMarker`, `Itinerary`).
-- `app.py` — FastAPI server mounting `/static` (`web/`), `/media`, JSON `/api/*` endpoints, and localhost CORS for Flutter Web dev.
+- `app.py` — FastAPI server mounting `/media`, JSON `/api/*` endpoints, and localhost CORS for Flutter Web dev.
 - `fill_hiking_route_database.py` — Precomputes hut-to-hut routes into SQLite; pass `--inclusion-csv hut_inclusion.csv` to filter directly from the CSV instead of the pickled column.
 - `my_geodataframe.pkl` & `hut_inclusion.csv` — Base OSM huts pickle (from `load_hut_data.py`) and manual inclusion review CSV; `update_hut_inclusion.py` syncs only existing `hut_index` rows (cannot append new manual IDs like `10000` for Berghaus Bargis).
 - `research/compute_pt_access_candidates.py` → `research/export_pt_access_routes.py` — Must run in this order; the export script reads `research/hut_pt_access_candidates.csv`.

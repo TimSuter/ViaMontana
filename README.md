@@ -86,12 +86,44 @@ their fitness level in the filter panel:
 - The chosen fitness level is persisted locally via `shared_preferences` and
   preserved when clicking **Reset**.
 
+### Exporting Trips (GPX Archive & PDF Trip Guide)
+
+Both **Build a trip** (any trip with at least one leg) and **Find itineraries**
+(for the selected itinerary, alongside expandable **Trip details**) include
+one-click export buttons backed by the FastAPI server:
+
+- **Download GPX** (`POST /api/export/gpx`): Generates a `.zip` archive
+  containing `00_overall_trip.gpx` (ordered, deduplicated waypoints with hut
+  altitudes plus one `<trk>` per leg) and one numbered GPX 1.1 file per stage
+  (arrival, hut-to-hut hikes, and departure). Works completely offline with no
+  external API calls.
+- **Download PDF** (`POST /api/export/pdf`): Generates a compact, print-ready
+  A4 trip guide (`reportlab` + `pillow`):
+  - **Page 1 — Trip Overview**: ViaMontana branding, trip title, selected
+    fitness pace, KPI totals strip, conditional Alpine `T4–T6` warning banner,
+    full-trip overview map matching your active **Swisstopo** or **OSM** layer,
+    and a stage-by-stage summary table.
+  - **Pages 2+ — Stage Details (2 legs per A4 page)**: Stage pill, route title,
+    Swiss trail-color difficulty badge, duration (including standard signpost
+    pace when customized), distance, ascent/descent, side-by-side leg map and
+    **swisstopo elevation profile chart** (with peak elevation labeled), WGS84
+    endpoint coordinates/altitudes, and access/alpine notes.
+  - Maps and elevation profiles are fetched from swisstopo / OpenStreetMap with
+    in-memory LRU caching and fall back gracefully to a built-in vector map and
+    altitude summary when offline.
+
+On Flutter Web, downloads are triggered via a browser Blob download
+(`flutter_app/lib/services/file_downloader_web.dart`), behind a platform
+abstraction ready for mobile targets later.
+
 ## Architecture
 
-- **Backend** (`app.py`, `planner.py`, `db_schema.py`, `geometry_codec.py`):
-  Pure-Python query/routing logic wrapped in a FastAPI server reading
-  `data/viamontana.sqlite` in read-only mode, with localhost CORS enabled for
-  Flutter Web development.
+- **Backend** (`app.py`, `planner.py`, `db_schema.py`, `geometry_codec.py`,
+  `export_service.py`, `gpx_export.py`, `elevation_profile.py`,
+  `map_renderer.py`, `pdf_export.py`):
+  Pure-Python query/routing and export logic wrapped in a FastAPI server
+  reading `data/viamontana.sqlite` in read-only mode, with localhost CORS
+  enabled (and `Content-Disposition` exposed) for Flutter Web development.
 - **Flutter Frontend** (`flutter_app/`): Primary cross-platform Material Design 3
   app (Web first, with `android/` and `ios/` scaffolding) using `flutter_map`
   (OpenStreetMap and swisstopo + Wanderwege tile layers).
@@ -105,11 +137,15 @@ their fitness level in the filter panel:
 
 ### 1. Backend API (FastAPI)
 
-Install the API extras in the local `.venv` if not already installed:
+Install the dependencies (including API extras) in the local `.venv` if not
+already installed:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[api]"
 ```
+
+PDF and map rendering additionally require `reportlab` and `pillow` (listed in
+`pyproject.toml` dependencies).
 
 Start the FastAPI server:
 

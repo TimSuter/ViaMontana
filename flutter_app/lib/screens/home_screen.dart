@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -8,9 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/file_downloader.dart';
 import '../widgets/difficulty_widgets.dart';
 import '../widgets/fitness_level_selector.dart';
 import '../widgets/hut_marker_widget.dart';
+
+typedef FileDownloadCallback = Future<void> Function({
+  required Uint8List bytes,
+  required String filename,
+  required String mimeType,
+});
 
 enum PlanningMode { builder, search }
 
@@ -22,11 +30,13 @@ class HomeScreen extends StatefulWidget {
     required this.isDarkMode,
     required this.onToggleTheme,
     this.apiClient,
+    this.fileDownloader,
   });
 
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
   final ViaMontanaApiClient? apiClient;
+  final FileDownloadCallback? fileDownloader;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -107,6 +117,10 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _searchError;
   List<Itinerary> _itineraries = const [];
   Itinerary? _selectedItinerary;
+
+  // Export state
+  bool _exportingGpx = false;
+  bool _exportingPdf = false;
 
   bool get _isTripFinished => _departureLeg != null;
 
@@ -563,6 +577,100 @@ class _HomeScreenState extends State<HomeScreen> {
         _searching = false;
       });
     }
+  }
+
+  Future<void> _exportTripGpx(List<RouteLeg> legs) async {
+    if (legs.isEmpty || _exportingGpx) return;
+    setState(() => _exportingGpx = true);
+    try {
+      final file = await _api.exportTripGpx(
+        legs: legs,
+        fitnessLevel: _fitnessLevel,
+      );
+      final downloader = widget.fileDownloader ?? saveDownloadedFile;
+      await downloader(
+        bytes: file.bytes,
+        filename: file.filename,
+        mimeType: file.mimeType,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Downloaded ${file.filename}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('GPX export failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _exportingGpx = false);
+    }
+  }
+
+  Future<void> _exportTripPdf(List<RouteLeg> legs) async {
+    if (legs.isEmpty || _exportingPdf) return;
+    setState(() => _exportingPdf = true);
+    try {
+      final file = await _api.exportTripPdf(
+        legs: legs,
+        fitnessLevel: _fitnessLevel,
+        mapSource: _mapSource.name,
+      );
+      final downloader = widget.fileDownloader ?? saveDownloadedFile;
+      await downloader(
+        bytes: file.bytes,
+        filename: file.filename,
+        mimeType: file.mimeType,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Downloaded ${file.filename}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF export failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
+    }
+  }
+
+  Widget _buildExportActionsRow(List<RouteLeg> legs) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: _exportingGpx ? null : () => _exportTripGpx(legs),
+              icon: _exportingGpx
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download_rounded, size: 17),
+              label: Text(_exportingGpx ? 'Exporting…' : 'Download GPX'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.tonalIcon(
+              onPressed: _exportingPdf ? null : () => _exportTripPdf(legs),
+              icon: _exportingPdf
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.picture_as_pdf_rounded, size: 17),
+              label: Text(_exportingPdf ? 'Building…' : 'Download PDF'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _resetSearch() {
@@ -1781,6 +1889,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 8),
                     const AlpineWarningBanner(),
                   ],
+                  _buildExportActionsRow(includedLegs),
                   const SizedBox(height: 4),
                   Theme(
                     data: Theme.of(context)
@@ -1956,7 +2065,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildTripDetailLegRow(RouteLeg leg, int index) {
-    final scheme = Theme.of(context).colorScheme;
     final isArrival = leg == _arrivalLeg;
     final isDeparture = leg == _departureLeg;
     final hikeIndex = index + 1 - (_arrivalLeg != null ? 1 : 0);
@@ -1965,7 +2073,19 @@ class _HomeScreenState extends State<HomeScreen> {
         : isDeparture
             ? 'Departure'
             : 'Hike $hikeIndex';
+    return _buildLegDetailRow(
+      leg,
+      label: label,
+      isAccessLeg: isArrival || isDeparture,
+    );
+  }
 
+  Widget _buildLegDetailRow(
+    RouteLeg leg, {
+    required String label,
+    required bool isAccessLeg,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -1989,7 +2109,7 @@ class _HomeScreenState extends State<HomeScreen> {
             difficultyStatus: leg.difficultyStatus,
             compact: true,
           ),
-          if (isArrival || isDeparture)
+          if (isAccessLeg)
             Text(
               'Computed access walk. Dashed connections to the trail are unverified and excluded from totals.',
               style: Theme.of(context)
@@ -2158,6 +2278,38 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (isAlpinwanderweg(itinerary.maxHikingCategory)) ...[
                         const SizedBox(height: 8),
                         const AlpineWarningBanner(compact: true),
+                      ],
+                      if (isSelected) ...[
+                        _buildExportActionsRow(itinerary.legs),
+                        Theme(
+                          data: Theme.of(context)
+                              .copyWith(dividerColor: Colors.transparent),
+                          child: ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            childrenPadding: const EdgeInsets.only(bottom: 4),
+                            title: const Text(
+                              'Trip details',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            children: [
+                              for (var i = 0; i < itinerary.legs.length; i++)
+                                _buildLegDetailRow(
+                                  itinerary.legs[i],
+                                  label: itinerary.legs[i].kind == 'arrival'
+                                      ? 'Arrival'
+                                      : itinerary.legs[i].kind == 'departure'
+                                          ? 'Departure'
+                                          : 'Hike ${i + 1 - (itinerary.legs.first.kind == 'arrival' ? 1 : 0)}',
+                                  isAccessLeg:
+                                      itinerary.legs[i].kind == 'arrival' ||
+                                          itinerary.legs[i].kind == 'departure',
+                                ),
+                            ],
+                          ),
+                        ),
                       ],
                     ],
                   ),

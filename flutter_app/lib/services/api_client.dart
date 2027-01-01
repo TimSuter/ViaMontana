@@ -1,9 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import '../models/models.dart';
+
+class ExportedFile {
+  const ExportedFile({
+    required this.bytes,
+    required this.filename,
+    required this.mimeType,
+  });
+
+  final Uint8List bytes;
+  final String filename;
+  final String mimeType;
+}
 
 class ViaMontanaApiClient {
   ViaMontanaApiClient({
@@ -146,6 +159,111 @@ class ViaMontanaApiClient {
     return SearchResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
       fitnessLevel: fitnessLevel,
+    );
+  }
+
+  Map<String, dynamic> _buildExportPayload({
+    required List<RouteLeg> legs,
+    required FitnessLevel fitnessLevel,
+    String mapSource = 'swisstopo',
+  }) {
+    return {
+      'legs': legs
+          .map(
+            (leg) => {
+              'kind': leg.kind,
+              'start_hut': leg.startHut,
+              'destination_hut': leg.destinationHut,
+              if (leg.accessHut != null) 'access_hut': leg.accessHut,
+            },
+          )
+          .toList(),
+      'fitness_level': fitnessLevel.level,
+      'map_source': mapSource,
+    };
+  }
+
+  Future<http.Response> _postJson(
+    Uri uri,
+    Map<String, dynamic> payload, {
+    Duration? timeout,
+  }) {
+    final effectiveTimeout = timeout ?? requestTimeout;
+    return _client
+        .post(
+          uri,
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(
+          effectiveTimeout,
+          onTimeout: () => throw TimeoutException(
+            'Export request to $baseUrl timed out after ${effectiveTimeout.inSeconds}s.',
+            effectiveTimeout,
+          ),
+        );
+  }
+
+  static String parseContentDispositionFilename(
+    String? header,
+    String fallback,
+  ) {
+    if (header == null || header.isEmpty) return fallback;
+    final quoted = RegExp(r'filename="([^"]+)"').firstMatch(header);
+    if (quoted != null && quoted.group(1)!.trim().isNotEmpty) {
+      return quoted.group(1)!.trim();
+    }
+    final bare = RegExp(r'filename=([^;\s]+)').firstMatch(header);
+    if (bare != null && bare.group(1)!.trim().isNotEmpty) {
+      return bare.group(1)!.trim();
+    }
+    return fallback;
+  }
+
+  Future<ExportedFile> exportTripGpx({
+    required List<RouteLeg> legs,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) async {
+    final response = await _postJson(
+      _uri('/api/export/gpx'),
+      _buildExportPayload(legs: legs, fitnessLevel: fitnessLevel),
+      timeout: const Duration(seconds: 20),
+    );
+    _ensureOk(response);
+    final filename = parseContentDispositionFilename(
+      response.headers['content-disposition'],
+      'viamontana_trip_gpx.zip',
+    );
+    return ExportedFile(
+      bytes: response.bodyBytes,
+      filename: filename,
+      mimeType: 'application/zip',
+    );
+  }
+
+  Future<ExportedFile> exportTripPdf({
+    required List<RouteLeg> legs,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+    String mapSource = 'swisstopo',
+  }) async {
+    final response = await _postJson(
+      _uri('/api/export/pdf'),
+      _buildExportPayload(
+        legs: legs,
+        fitnessLevel: fitnessLevel,
+        mapSource: mapSource,
+      ),
+      timeout: const Duration(seconds: 45),
+    );
+    _ensureOk(response);
+    final filename = parseContentDispositionFilename(
+      response.headers['content-disposition'],
+      'viamontana_trip.pdf',
+    );
+    return ExportedFile(
+      bytes: response.bodyBytes,
+      filename: filename,
+      mimeType: 'application/pdf',
     );
   }
 

@@ -5,10 +5,13 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from db_schema import DEFAULT_DATABASE_PATH
+from export_service import ExportTripRequest, LegNotFoundError, resolve_trip
+from gpx_export import build_gpx_zip
+from pdf_export import build_trip_pdf
 from planner import (
     DEFAULT_FITNESS_LEVEL,
     DEFAULT_RESULT_LIMIT,
@@ -43,6 +46,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -293,4 +297,39 @@ def search_routes(
         limit=result_limit,
         include_geometry=include_geometry,
         fitness_level=fitness_level,
+    )
+
+
+def _resolve_trip_or_http(request: ExportTripRequest):
+    try:
+        return resolve_trip(database_path(), request)
+    except DatabaseNotReadyError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except LegNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/api/export/gpx")
+def export_gpx(request: ExportTripRequest) -> Response:
+    trip = _resolve_trip_or_http(request)
+    zip_bytes, filename = build_gpx_zip(trip)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/export/pdf")
+def export_pdf(request: ExportTripRequest) -> Response:
+    trip = _resolve_trip_or_http(request)
+    pdf_bytes, filename = build_trip_pdf(
+        trip,
+        map_source=request.map_source,
+        logo_path=MEDIA_DIR / "logo.png",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

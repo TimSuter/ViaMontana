@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +24,9 @@ class _FakeApiClient extends ViaMontanaApiClient {
   FitnessLevel? lastSearchFitnessLevel;
   List<String> lastExcludedHuts = const [];
   bool failInitialLoadOnce = false;
+  List<RouteLeg>? lastExportedGpxLegs;
+  List<RouteLeg>? lastExportedPdfLegs;
+  String? lastExportedPdfMapSource;
 
   @override
   Future<List<HutMarker>> fetchHutMarkers() async {
@@ -169,6 +174,99 @@ class _FakeApiClient extends ViaMontanaApiClient {
       maxHikingCategory: 'Bergwanderweg',
       difficultyStatus: 'known',
       geometryWkt: 'LINESTRING (9.224 46.902, 9.18 46.94)',
+    );
+  }
+
+  @override
+  Future<SearchResponse> searchItineraries({
+    required String startHut,
+    required int days,
+    double minDurationH = 2,
+    double maxDurationH = 14,
+    double minElevationChangeM = 0,
+    double maxElevationChangeM = 5000,
+    String? maxCategory,
+    int limit = 25,
+    bool includeGeometry = true,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) async {
+    lastSearchMaxCategory = maxCategory;
+    lastSearchFitnessLevel = fitnessLevel;
+    final leg1 = RouteLeg(
+      kind: 'arrival',
+      accessHut: startHut,
+      startHut: 'Flims Dorf',
+      destinationHut: startHut,
+      durationH: 2.0,
+      distanceKm: 4.5,
+      ascentM: 600,
+      descentM: 20,
+      elevationChangeM: 620,
+      maxHikingCategory: 'Wanderweg',
+      difficultyStatus: 'mapped',
+      geometryWkt: 'LINESTRING (9.28 46.83, 9.24 46.867)',
+    );
+    final leg2 = RouteLeg(
+      kind: 'departure',
+      accessHut: startHut,
+      startHut: startHut,
+      destinationHut: 'Flims Dorf',
+      durationH: 1.5,
+      distanceKm: 4.5,
+      ascentM: 20,
+      descentM: 600,
+      elevationChangeM: 620,
+      maxHikingCategory: 'Wanderweg',
+      difficultyStatus: 'mapped',
+      geometryWkt: 'LINESTRING (9.24 46.867, 9.28 46.83)',
+    );
+    return SearchResponse(
+      startHut: startHut,
+      days: 2,
+      resultCount: 1,
+      itineraries: [
+        Itinerary(
+          huts: [startHut],
+          overnightStays: 1,
+          days: 2,
+          totalDurationH: 3.5,
+          totalDistanceKm: 9.0,
+          totalAscentM: 620,
+          totalDescentM: 620,
+          totalElevationChangeM: 1240,
+          maxHikingCategory: 'Wanderweg',
+          difficultyStatus: 'mapped',
+          legs: [leg1, leg2],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<ExportedFile> exportTripGpx({
+    required List<RouteLeg> legs,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+  }) async {
+    lastExportedGpxLegs = legs;
+    return ExportedFile(
+      bytes: Uint8List.fromList([80, 75, 3, 4]),
+      filename: 'viamontana_test_gpx.zip',
+      mimeType: 'application/zip',
+    );
+  }
+
+  @override
+  Future<ExportedFile> exportTripPdf({
+    required List<RouteLeg> legs,
+    FitnessLevel fitnessLevel = FitnessLevel.standard,
+    String mapSource = 'swisstopo',
+  }) async {
+    lastExportedPdfLegs = legs;
+    lastExportedPdfMapSource = mapSource;
+    return ExportedFile(
+      bytes: Uint8List.fromList([37, 80, 68, 70, 45]),
+      filename: 'viamontana_test.pdf',
+      mimeType: 'application/pdf',
     );
   }
 }
@@ -574,5 +672,147 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Leisurely · +30% time'), findsOneWidget);
+  });
+
+  test('ViaMontanaApiClient exports GPX and PDF with parsed filenames', () async {
+    String? capturedPath;
+    Map<String, dynamic>? capturedBody;
+
+    final mockClient = MockClient((request) async {
+      capturedPath = request.url.path;
+      capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+      if (request.url.path == '/api/export/gpx') {
+        return http.Response.bytes(
+          [80, 75, 3, 4],
+          200,
+          headers: {
+            'content-disposition':
+                'attachment; filename="viamontana_a_to_b_gpx.zip"',
+          },
+        );
+      }
+      return http.Response.bytes(
+        [37, 80, 68, 70, 45],
+        200,
+        headers: {
+          'content-disposition': 'attachment; filename="viamontana_a_to_b.pdf"',
+        },
+      );
+    });
+
+    final api = ViaMontanaApiClient(
+      baseUrl: 'http://127.0.0.1:8000',
+      client: mockClient,
+    );
+    final leg = RouteLeg(
+      kind: 'arrival',
+      accessHut: 'Segneshütte',
+      startHut: 'Flims Dorf',
+      destinationHut: 'Segneshütte',
+      durationH: 2.0,
+      distanceKm: 4.5,
+      ascentM: 600,
+      descentM: 20,
+      elevationChangeM: 620,
+      maxHikingCategory: 'Wanderweg',
+      difficultyStatus: 'mapped',
+    );
+
+    final gpx = await api.exportTripGpx(
+      legs: [leg],
+      fitnessLevel: FitnessLevel.fit,
+    );
+    expect(capturedPath, '/api/export/gpx');
+    expect(capturedBody!['fitness_level'], 4);
+    expect(gpx.filename, 'viamontana_a_to_b_gpx.zip');
+    expect(gpx.mimeType, 'application/zip');
+
+    final pdf = await api.exportTripPdf(
+      legs: [leg],
+      fitnessLevel: FitnessLevel.relaxed,
+      mapSource: 'osm',
+    );
+    expect(capturedPath, '/api/export/pdf');
+    expect(capturedBody!['fitness_level'], 2);
+    expect(capturedBody!['map_source'], 'osm');
+    expect(pdf.filename, 'viamontana_a_to_b.pdf');
+    expect(pdf.mimeType, 'application/pdf');
+  });
+
+  testWidgets('GPX and PDF download buttons work in Build a trip and Find itineraries', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient();
+    final downloadedFiles = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: HomeScreen(
+          isDarkMode: false,
+          onToggleTheme: () {},
+          apiClient: fakeApi,
+          fileDownloader: ({
+            required Uint8List bytes,
+            required String filename,
+            required String mimeType,
+          }) async {
+            downloadedFiles.add('$filename|$mimeType|${bytes.length}');
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Select starting hut in Build a trip (gives 1 arrival leg)
+    final input = find.byType(TextField).first;
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Download GPX'), findsOneWidget);
+    expect(find.text('Download PDF'), findsOneWidget);
+
+    await tester.tap(find.text('Download GPX'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastExportedGpxLegs?.length, 1);
+    expect(downloadedFiles, contains('viamontana_test_gpx.zip|application/zip|4'));
+
+    await tester.tap(find.text('Download PDF'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastExportedPdfLegs?.length, 1);
+    expect(fakeApi.lastExportedPdfMapSource, 'osm');
+    expect(downloadedFiles, contains('viamontana_test.pdf|application/pdf|5'));
+
+    // Switch to Find itineraries and run a search
+    await tester.tap(find.text('Find itineraries'));
+    await tester.pumpAndSettle();
+
+    final searchInput = find.byType(TextField).first;
+    await tester.tap(searchInput);
+    await tester.pumpAndSettle();
+    await tester.enterText(searchInput, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Search routes'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Option 1'), findsOneWidget);
+    expect(find.text('Download GPX'), findsOneWidget);
+    expect(find.text('Download PDF'), findsOneWidget);
+
+    await tester.tap(find.text('Download PDF'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastExportedPdfLegs?.length, 2);
   });
 }

@@ -18,6 +18,8 @@ dependencies = [
   "requests",
   "pyarrow",
   "pytest",
+  "reportlab",
+  "pillow",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +28,7 @@ api = ["fastapi", "uvicorn"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.setuptools]
 py-modules = [
@@ -36,5 +39,10 @@ py-modules = [
   "geometry_codec",
   "db_schema",
   "planner",
+  "export_service",
+  "gpx_export",
+  "elevation_profile",
+  "map_renderer",
+  "pdf_export",
   "app",
 ]

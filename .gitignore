@@ -14,5 +14,6 @@ data/*.sqlite.bak
 
 *.pkl
 *.html
+!flutter_app/web/index.html
 *.csv
 *.ipynb

@@ -157,7 +157,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'Enthält Alpinwanderweg (T4–T6). Prüfe vor dem Aufbruch die offiziellen Routenbeschreibungen der Hütten, die aktuellen Verhältnisse und die benötigte Ausrüstung.';
 
   @override
-  String get alpineWarningTitle => 'Alpinwanderweg (T4–T6) aktivieren?';
+  String get alpineWarningTitle => 'Alpinwanderweg (T4–T6) ausgewählt';
 
   @override
   String get alpineWarningSacIntro =>
@@ -172,10 +172,13 @@ class AppLocalizationsDe extends AppLocalizations {
       'Prüfe vor jeder Alpinwanderweg-Route stets die offiziellen Routenbeschreibungen der Hütten und die aktuellen Verhältnisse im Gebirge.';
 
   @override
+  String get alpineWarningDontShowAgain => 'Diese Warnung nicht mehr anzeigen';
+
+  @override
   String get cancel => 'Abbrechen';
 
   @override
-  String get alpineWarningConfirm => 'Verstanden, aktivieren';
+  String get alpineWarningConfirm => 'Trotzdem fortfahren';
 
   @override
   String get updateOptions => 'Optionen aktualisieren';

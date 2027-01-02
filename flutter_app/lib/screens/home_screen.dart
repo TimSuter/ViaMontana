@@ -50,6 +50,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const LatLng _swissCenter = LatLng(46.8182, 8.2275);
   static const Color _tripColor = Color(0xFF174C3A);
+  static const Color _alpineCasingColor = Color(0xFF1565C0);
   static const List<Color> _optionPalette = [
     Color(0xFF0072B2),
     Color(0xFFD55E00),
@@ -67,14 +68,9 @@ class _HomeScreenState extends State<HomeScreen> {
     Color(0xFF8B5CF6),
     Color(0xFF2F6F4E),
   ];
-  static const List<(String, String)> _languages = [
-    ('EN', 'English'),
-    ('DE', 'Deutsch'),
-    ('FR', 'Français'),
-    ('IT', 'Italiano'),
-  ];
-  static const String _alpineDisclaimerPrefKey =
-      'viamontana_alpine_disclaimer_accepted';
+  static const List<String> _languages = ['DE', 'EN', 'FR', 'IT'];
+  static const String _alpineWarningDismissedPrefKey =
+      'viamontana_alpine_warning_dismissed';
   static const String _fitnessLevelPrefKey = 'viamontana_fitness_level';
 
   late final ViaMontanaService _api;
@@ -99,8 +95,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final _maxElevCtrl = TextEditingController(text: '2400');
   final _daysCtrl = TextEditingController(text: '3');
   FitnessLevel _fitnessLevel = FitnessLevel.standard;
-  HikingDifficulty _maxDifficulty = HikingDifficulty.bergwanderweg;
-  bool _alpineDisclaimerAccepted = false;
+  HikingDifficulty _maxDifficulty = HikingDifficulty.alpinwanderweg;
+  bool _alpineWarningDismissed = false;
 
   // Trip builder state
   int _builderRevision = 0;
@@ -139,22 +135,22 @@ class _HomeScreenState extends State<HomeScreen> {
     _ownsApi = widget.apiClient == null;
     _api = widget.apiClient ?? LocalViaMontanaService();
     _candidateHitNotifier.addListener(_onCandidatePolylineHit);
-    _loadDisclaimerPreference();
+    _loadPreferences();
     _loadInitialData();
   }
 
-  Future<void> _loadDisclaimerPreference() async {
+  Future<void> _loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final accepted = prefs.getBool(_alpineDisclaimerPrefKey) ?? false;
+      final dismissed = prefs.getBool(_alpineWarningDismissedPrefKey) ?? false;
       final savedFitness = FitnessLevel.fromLevel(
         prefs.getInt(_fitnessLevelPrefKey),
       );
       if (mounted &&
-          (accepted != _alpineDisclaimerAccepted ||
+          (dismissed != _alpineWarningDismissed ||
               savedFitness != _fitnessLevel)) {
         setState(() {
-          _alpineDisclaimerAccepted = accepted;
+          _alpineWarningDismissed = dismissed;
           _fitnessLevel = savedFitness;
         });
       }
@@ -204,26 +200,29 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _onDifficultySelected(HikingDifficulty next) async {
     if (next == _maxDifficulty) return;
-    if (next == HikingDifficulty.alpinwanderweg && !_alpineDisclaimerAccepted) {
-      final accepted = await showAlpineDisclaimerDialog(context);
-      if (!mounted || !accepted) return;
-      setState(() {
-        _alpineDisclaimerAccepted = true;
-        _maxDifficulty = next;
-      });
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_alpineDisclaimerPrefKey, true);
-      } catch (_) {}
-    } else {
-      setState(() => _maxDifficulty = next);
-    }
+    setState(() => _maxDifficulty = next);
 
     if (_mode == PlanningMode.builder &&
         _tripHuts.isNotEmpty &&
         !_isTripFinished) {
       await _loadNextHuts();
     }
+  }
+
+  Future<bool> _confirmAlpineSelectionIfNeeded(String maxHikingCategory) async {
+    if (!isAlpinwanderweg(maxHikingCategory) || _alpineWarningDismissed) {
+      return true;
+    }
+    final result = await showAlpineSelectionWarningDialog(context);
+    if (!mounted || !result.confirmed) return false;
+    if (result.dontShowAgain) {
+      setState(() => _alpineWarningDismissed = true);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_alpineWarningDismissedPrefKey, true);
+      } catch (_) {}
+    }
+    return true;
   }
 
   @override
@@ -448,6 +447,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _addNextHut(NextHut leg) async {
     if (_loadingNextHuts || _finishingTrip || _isTripFinished) return;
+    final proceed = await _confirmAlpineSelectionIfNeeded(leg.maxHikingCategory);
+    if (!mounted || !proceed) return;
+    if (_loadingNextHuts || _finishingTrip || _isTripFinished) return;
     setState(() {
       _tripHuts.add(leg.destinationHut);
       _tripLegs.add(leg);
@@ -539,7 +541,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _maxHoursCtrl.text = '8';
       _minElevCtrl.text = '0';
       _maxElevCtrl.text = '2400';
-      _maxDifficulty = HikingDifficulty.bergwanderweg;
+      _maxDifficulty = HikingDifficulty.alpinwanderweg;
     });
     try {
       _mapController.move(_swissCenter, 8.2);
@@ -703,7 +705,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _maxHoursCtrl.text = '8';
       _minElevCtrl.text = '0';
       _maxElevCtrl.text = '2400';
-      _maxDifficulty = HikingDifficulty.bergwanderweg;
+      _maxDifficulty = HikingDifficulty.alpinwanderweg;
     });
     try {
       _mapController.move(_swissCenter, 8.2);
@@ -800,7 +802,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final activeLangCode =
         Localizations.localeOf(context).languageCode.toUpperCase();
     final dropdownValue =
-        _languages.any((l) => l.$1 == activeLangCode) ? activeLangCode : 'EN';
+        _languages.contains(activeLangCode) ? activeLangCode : 'EN';
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -847,22 +849,12 @@ class _HomeScreenState extends State<HomeScreen> {
               child: DropdownButton<String>(
                 value: dropdownValue,
                 borderRadius: BorderRadius.circular(12),
-                selectedItemBuilder: (context) => _languages
-                    .map(
-                      (lang) => Center(
-                        child: Text(
-                          lang.$1,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    )
-                    .toList(),
                 items: _languages
                     .map(
-                      (lang) => DropdownMenuItem(
-                        value: lang.$1,
+                      (code) => DropdownMenuItem(
+                        value: code,
                         child: Text(
-                          '${lang.$1} · ${lang.$2}',
+                          code,
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -1026,51 +1018,62 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
+    void addTripLegPolylines(
+      RouteLeg leg, {
+      required Color color,
+      bool isDashedAccess = false,
+    }) {
+      final pts = leg.decodePoints();
+      if (pts.length < 2) return;
+      if (isAlpinwanderweg(leg.maxHikingCategory)) {
+        tripPolylines.add(
+          Polyline(
+            points: pts,
+            color: _alpineCasingColor,
+            strokeWidth: 6.5,
+            borderColor: Colors.white.withValues(alpha: 0.92),
+            borderStrokeWidth: 2.0,
+            pattern: isDashedAccess
+                ? StrokePattern.dashed(segments: const [10, 6])
+                : const StrokePattern.solid(),
+          ),
+        );
+        tripPolylines.add(
+          Polyline(
+            points: pts,
+            color: color,
+            strokeWidth: 4.0,
+            pattern: StrokePattern.dotted(spacingFactor: 2.0),
+          ),
+        );
+      } else {
+        tripPolylines.add(
+          Polyline(
+            points: pts,
+            color: color,
+            strokeWidth: 5.0,
+            borderColor: Colors.white.withValues(alpha: 0.9),
+            borderStrokeWidth: 2.0,
+            pattern: isDashedAccess
+                ? StrokePattern.dashed(segments: const [8, 6])
+                : const StrokePattern.solid(),
+          ),
+        );
+      }
+    }
+
     if (_mode == PlanningMode.builder) {
       if (_arrivalLeg != null) {
-        final pts = _arrivalLeg!.decodePoints();
-        if (pts.length >= 2) {
-          tripPolylines.add(
-            Polyline(
-              points: pts,
-              color: _tripColor,
-              strokeWidth: 5.0,
-              borderColor: Colors.white.withValues(alpha: 0.9),
-              borderStrokeWidth: 2.0,
-            ),
-          );
-        }
+        addTripLegPolylines(_arrivalLeg!, color: _tripColor);
         addAccessConnectors(_arrivalLeg!, _tripColor);
       }
 
       for (final leg in _tripLegs) {
-        final pts = leg.decodePoints();
-        if (pts.length >= 2) {
-          tripPolylines.add(
-            Polyline(
-              points: pts,
-              color: _tripColor,
-              strokeWidth: 5.0,
-              borderColor: Colors.white.withValues(alpha: 0.9),
-              borderStrokeWidth: 2.0,
-            ),
-          );
-        }
+        addTripLegPolylines(leg, color: _tripColor);
       }
 
       if (_departureLeg != null) {
-        final pts = _departureLeg!.decodePoints();
-        if (pts.length >= 2) {
-          tripPolylines.add(
-            Polyline(
-              points: pts,
-              color: _tripColor,
-              strokeWidth: 5.0,
-              borderColor: Colors.white.withValues(alpha: 0.9),
-              borderStrokeWidth: 2.0,
-            ),
-          );
-        }
+        addTripLegPolylines(_departureLeg!, color: _tripColor);
         addAccessConnectors(_departureLeg!, _tripColor);
       } else {
         for (final next in _nextHuts) {
@@ -1079,41 +1082,55 @@ class _HomeScreenState extends State<HomeScreen> {
           final isPreview =
               _previewNextHut?.destinationHut == next.destinationHut;
           final color = _colorForOption(next);
-          candidatePolylines.add(
-            Polyline<NextHut>(
-              points: pts,
-              color: isPreview ? color : color.withValues(alpha: 0.88),
-              strokeWidth: isPreview ? 6.5 : 4.0,
-              borderColor: Colors.white.withValues(alpha: 0.9),
-              borderStrokeWidth: isPreview ? 2.5 : 1.5,
-              pattern: next.isSuggestion
-                  ? StrokePattern.dashed(segments: const [8, 6])
-                  : const StrokePattern.solid(),
-              hitValue: next,
-            ),
-          );
+          if (isAlpinwanderweg(next.maxHikingCategory)) {
+            candidatePolylines.add(
+              Polyline<NextHut>(
+                points: pts,
+                color: isPreview
+                    ? _alpineCasingColor
+                    : _alpineCasingColor.withValues(alpha: 0.92),
+                strokeWidth: isPreview ? 8.0 : 5.5,
+                borderColor: Colors.white.withValues(alpha: 0.92),
+                borderStrokeWidth: isPreview ? 2.5 : 1.5,
+                pattern: next.isSuggestion
+                    ? StrokePattern.dashed(segments: const [10, 6])
+                    : const StrokePattern.solid(),
+                hitValue: next,
+              ),
+            );
+            candidatePolylines.add(
+              Polyline<NextHut>(
+                points: pts,
+                color: isPreview ? color : color.withValues(alpha: 0.95),
+                strokeWidth: isPreview ? 5.0 : 3.5,
+                pattern: StrokePattern.dotted(spacingFactor: 2.0),
+                hitValue: next,
+              ),
+            );
+          } else {
+            candidatePolylines.add(
+              Polyline<NextHut>(
+                points: pts,
+                color: isPreview ? color : color.withValues(alpha: 0.88),
+                strokeWidth: isPreview ? 6.5 : 4.0,
+                borderColor: Colors.white.withValues(alpha: 0.9),
+                borderStrokeWidth: isPreview ? 2.5 : 1.5,
+                pattern: next.isSuggestion
+                    ? StrokePattern.dashed(segments: const [8, 6])
+                    : const StrokePattern.solid(),
+                hitValue: next,
+              ),
+            );
+          }
         }
       }
     } else if (_selectedItinerary != null) {
       for (var i = 0; i < _selectedItinerary!.legs.length; i++) {
         final leg = _selectedItinerary!.legs[i];
         final color = _searchRouteColors[i % _searchRouteColors.length];
-        final pts = leg.decodePoints();
-        if (pts.length >= 2) {
-          tripPolylines.add(
-            Polyline(
-              points: pts,
-              color: color,
-              strokeWidth: 5.0,
-              borderColor: Colors.white.withValues(alpha: 0.9),
-              borderStrokeWidth: 2.0,
-              pattern: (leg.kind == 'arrival' || leg.kind == 'departure')
-                  ? StrokePattern.dashed(segments: const [8, 6])
-                  : const StrokePattern.solid(),
-            ),
-          );
-        }
-        if (leg.kind == 'arrival' || leg.kind == 'departure') {
+        final isAccess = leg.kind == 'arrival' || leg.kind == 'departure';
+        addTripLegPolylines(leg, color: color, isDashedAccess: isAccess);
+        if (isAccess) {
           addAccessConnectors(leg, color);
         }
       }
@@ -1175,6 +1192,8 @@ class _HomeScreenState extends State<HomeScreen> {
           state: state,
           badgeNumber: isInTrip ? tripIndex + 1 : null,
           accentColor: isCandidate ? _colorForOption(candidateLeg) : null,
+          isAlpine: isCandidate &&
+              isAlpinwanderweg(candidateLeg.maxHikingCategory),
           onTap: () => _onMarkerTap(hut),
         ),
       );
@@ -2294,7 +2313,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   : null,
               child: InkWell(
                 borderRadius: BorderRadius.circular(16),
-                onTap: () {
+                onTap: () async {
+                  if (!isSelected) {
+                    final proceed = await _confirmAlpineSelectionIfNeeded(
+                      itinerary.maxHikingCategory,
+                    );
+                    if (!mounted || !proceed) return;
+                  }
                   setState(() => _selectedItinerary = itinerary);
                   _fitPoints(_collectLegBounds(itinerary.legs));
                 },

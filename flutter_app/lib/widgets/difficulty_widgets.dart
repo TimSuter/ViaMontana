@@ -248,52 +248,96 @@ class AlpineWarningBanner extends StatelessWidget {
   }
 }
 
-/// One-time confirmation dialog shown before enabling Alpinwanderweg (T4–T6).
-Future<bool> showAlpineDisclaimerDialog(BuildContext context) async {
+/// Result returned by [showAlpineSelectionWarningDialog].
+class AlpineWarningDialogResult {
+  const AlpineWarningDialogResult({
+    required this.confirmed,
+    required this.dontShowAgain,
+  });
+
+  final bool confirmed;
+  final bool dontShowAgain;
+}
+
+/// Confirmation dialog shown when a user selects an Alpinwanderweg (T4–T6)
+/// route or itinerary, with an optional "Don't show again" toggle.
+Future<AlpineWarningDialogResult> showAlpineSelectionWarningDialog(
+  BuildContext context,
+) async {
   final scheme = Theme.of(context).colorScheme;
   final l10n = AppLocalizations.of(context)!;
-  final result = await showDialog<bool>(
+  var dontShowAgain = false;
+  final result = await showDialog<AlpineWarningDialogResult>(
     context: context,
     builder: (dialogContext) {
-      return AlertDialog(
-        icon: const Icon(
-          Icons.warning_amber_rounded,
-          color: Color(0xFF1565C0),
-          size: 32,
-        ),
-        title: Text(l10n.alpineWarningTitle),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.alpineWarningSacIntro),
-              const SizedBox(height: 12),
-              Text(
-                l10n.alpineWarningSwisstopoNote,
-                style: TextStyle(color: scheme.onSurface),
+      return StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            icon: const Icon(
+              Icons.warning_amber_rounded,
+              color: Color(0xFF1565C0),
+              size: 32,
+            ),
+            title: Text(l10n.alpineWarningTitle),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l10n.alpineWarningSacIntro),
+                  const SizedBox(height: 12),
+                  Text(
+                    l10n.alpineWarningSwisstopoNote,
+                    style: TextStyle(color: scheme.onSurface),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    l10n.alpineWarningAdvice,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    value: dontShowAgain,
+                    onChanged: (value) {
+                      setDialogState(() => dontShowAgain = value ?? false);
+                    },
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(l10n.alpineWarningDontShowAgain),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                l10n.alpineWarningAdvice,
-                style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  const AlpineWarningDialogResult(
+                    confirmed: false,
+                    dontShowAgain: false,
+                  ),
+                ),
+                child: Text(l10n.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  AlpineWarningDialogResult(
+                    confirmed: true,
+                    dontShowAgain: dontShowAgain,
+                  ),
+                ),
+                child: Text(l10n.alpineWarningConfirm),
               ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l10n.alpineWarningConfirm),
-          ),
-        ],
+          );
+        },
       );
     },
   );
-  return result ?? false;
+  return result ??
+      const AlpineWarningDialogResult(
+        confirmed: false,
+        dontShowAgain: false,
+      );
 }

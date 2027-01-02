@@ -157,7 +157,7 @@ class AppLocalizationsFr extends AppLocalizations {
       'Inclut un chemin de randonnée alpine (T4–T6). Consultez les descriptions officielles des cabanes, les conditions alpines actuelles et l\'équipement requis avant de partir.';
 
   @override
-  String get alpineWarningTitle => 'Activer la randonnée alpine (T4–T6) ?';
+  String get alpineWarningTitle => 'Randonnée alpine (T4–T6) sélectionnée';
 
   @override
   String get alpineWarningSacIntro =>
@@ -172,10 +172,13 @@ class AppLocalizationsFr extends AppLocalizations {
       'Avant d\'envisager un itinéraire de randonnée alpine, vérifiez toujours les descriptions officielles des cabanes et les conditions alpines actuelles.';
 
   @override
+  String get alpineWarningDontShowAgain => 'Ne plus afficher cet avertissement';
+
+  @override
   String get cancel => 'Annuler';
 
   @override
-  String get alpineWarningConfirm => 'J\'ai compris, activer';
+  String get alpineWarningConfirm => 'Continuer quand même';
 
   @override
   String get updateOptions => 'Mettre à jour';

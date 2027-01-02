@@ -157,8 +157,7 @@ class AppLocalizationsIt extends AppLocalizations {
       'Include un sentiero escursionistico alpino (T4–T6). Controlla le descrizioni ufficiali delle capanne, le condizioni alpine attuali e l\'attrezzatura richiesta prima di partire.';
 
   @override
-  String get alpineWarningTitle =>
-      'Abilitare sentiero escursionistico alpino (T4–T6)?';
+  String get alpineWarningTitle => 'Sentiero alpino (T4–T6) selezionato';
 
   @override
   String get alpineWarningSacIntro =>
@@ -173,10 +172,13 @@ class AppLocalizationsIt extends AppLocalizations {
       'Prima di considerare qualsiasi percorso alpino, controlla sempre le descrizioni ufficiali delle capanne e le condizioni alpine attuali.';
 
   @override
+  String get alpineWarningDontShowAgain => 'Non mostrare più questo avviso';
+
+  @override
   String get cancel => 'Annulla';
 
   @override
-  String get alpineWarningConfirm => 'Ho capito, abilita';
+  String get alpineWarningConfirm => 'Continua comunque';
 
   @override
   String get updateOptions => 'Aggiorna opzioni';

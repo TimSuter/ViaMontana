@@ -384,7 +384,7 @@ abstract class AppLocalizations {
   /// No description provided for @alpineWarningTitle.
   ///
   /// In en, this message translates to:
-  /// **'Enable Alpinwanderweg (T4–T6)?'**
+  /// **'Alpinwanderweg (T4–T6) selected'**
   String get alpineWarningTitle;
 
   /// No description provided for @alpineWarningSacIntro.
@@ -405,6 +405,12 @@ abstract class AppLocalizations {
   /// **'Before considering any Alpinwanderweg route, always check the official route descriptions for the huts and current alpine conditions.'**
   String get alpineWarningAdvice;
 
+  /// No description provided for @alpineWarningDontShowAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t show this warning again'**
+  String get alpineWarningDontShowAgain;
+
   /// No description provided for @cancel.
   ///
   /// In en, this message translates to:
@@ -414,7 +420,7 @@ abstract class AppLocalizations {
   /// No description provided for @alpineWarningConfirm.
   ///
   /// In en, this message translates to:
-  /// **'I understand, enable'**
+  /// **'Continue anyway'**
   String get alpineWarningConfirm;
 
   /// No description provided for @updateOptions.

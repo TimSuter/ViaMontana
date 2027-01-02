@@ -46,22 +46,28 @@ to the Swiss SAC hiking scale:
 - **Alpinwanderweg (`T4–T6`)** — blue-white-blue
 
 Because swisstopo data groups `T4–T6` together and cannot distinguish `T4` from
-`T6`, the Flutter app includes a safety mechanism:
+`T6`, the Flutter app highlights and guards `Alpinwanderweg` routes:
 
-- Both **Build a trip** and **Find itineraries** default to a maximum difficulty
-  of **Bergwanderweg (`T2–T3`)** on every fresh launch, hiding `Alpinwanderweg`
-  routes until explicitly enabled.
-- Selecting **Alpinwanderweg (`T4–T6`)** for the first time requires confirming
-  a safety disclaimer dialog explaining the SAC scale and advising users to
-  verify official hut route descriptions. Acknowledgment is persisted locally
-  via `shared_preferences`, so experienced hikers can switch to `T4–T6` in one
-  click on future visits without repeat popups.
+- Both **Build a trip** and **Find itineraries** enable all trail difficulties
+  up to **Alpinwanderweg (`T4–T6`)** by default (and on **Reset**); hikers can
+  narrow the max difficulty filter to `T1` or `T2–T3` at any time.
+- On the map, `Alpinwanderweg (T4–T6)` routes (candidate options, confirmed trip
+  legs, and search itineraries) are visually distinct using a Swiss Alpine Blue
+  (`#1565C0`) casing with per-option colored dotted stripes, and `T4–T6`
+  candidate hut markers display a compact Alpine Blue warning badge.
+- Adding an `Alpinwanderweg` leg in **Build a trip** or manually selecting a
+  `T4–T6` itinerary in **Find itineraries** opens a safety warning dialog
+  explaining the SAC scale and advising hikers to check official hut route
+  descriptions. Users can check **Don't show this warning again**, which is
+  persisted locally per browser/device via `shared_preferences`
+  (`viamontana_alpine_warning_dismissed`).
 - All route cards, map hover tooltips, trip details, and itinerary results show
   Swiss trail-color difficulty badges (with an **Unverified** cue when
   `difficulty_status` is `partial` or `unknown`).
-- Any trip or itinerary containing an `Alpinwanderweg` leg displays a compact,
-  non-blocking inline warning reminding hikers to check the official hut route
-  descriptions, current alpine conditions, and required gear before going.
+- Any trip or itinerary containing an `Alpinwanderweg` leg continues to display
+  a compact, non-blocking inline warning banner reminding hikers to check the
+  official hut route descriptions, current alpine conditions, and required gear
+  before going.
 
 ### Fitness Levels & Hiking Time
 

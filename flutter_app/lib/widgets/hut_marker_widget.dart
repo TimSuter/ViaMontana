@@ -18,6 +18,7 @@ class HutMarkerWidget extends StatelessWidget {
     required this.onTap,
     this.badgeNumber,
     this.accentColor,
+    this.isAlpine = false,
   });
 
   final String name;
@@ -25,6 +26,7 @@ class HutMarkerWidget extends StatelessWidget {
   final VoidCallback onTap;
   final int? badgeNumber;
   final Color? accentColor;
+  final bool isAlpine;
 
   @override
   Widget build(BuildContext context) {
@@ -143,6 +145,27 @@ class HutMarkerWidget extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                         height: 1.1,
                       ),
+                    ),
+                  ),
+                ),
+              )
+            else if (state == HutMarkerState.candidate && isAlpine)
+              Positioned(
+                top: -5,
+                right: -5,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1565C0),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                  child: const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: Icon(
+                      Icons.warning_amber_rounded,
+                      size: 11,
+                      color: Colors.white,
                     ),
                   ),
                 ),

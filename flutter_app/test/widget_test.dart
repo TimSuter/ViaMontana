@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +14,7 @@ import 'package:viamontana_app/screens/home_screen.dart';
 import 'package:viamontana_app/services/viamontana_service.dart';
 import 'package:viamontana_app/theme/app_theme.dart';
 import 'package:viamontana_app/widgets/difficulty_widgets.dart';
+import 'package:viamontana_app/widgets/hut_marker_widget.dart';
 
 class _FakeApiClient implements ViaMontanaService {
 
@@ -221,25 +223,53 @@ class _FakeApiClient implements ViaMontanaService {
       difficultyStatus: 'mapped',
       geometryWkt: 'LINESTRING (9.24 46.867, 9.28 46.83)',
     );
+    final alpineLeg = RouteLeg(
+      kind: 'hut_to_hut',
+      startHut: startHut,
+      destinationHut: 'Martinsloch Biwak',
+      durationH: 5.0,
+      distanceKm: 8.0,
+      ascentM: 900,
+      descentM: 200,
+      elevationChangeM: 1100,
+      maxHikingCategory: 'Alpinwanderweg',
+      difficultyStatus: 'mapped',
+      geometryWkt: 'LINESTRING (9.24 46.867, 9.21 46.91)',
+    );
+    final itineraries = <Itinerary>[
+      Itinerary(
+        huts: [startHut],
+        overnightStays: 1,
+        days: 2,
+        totalDurationH: 3.5,
+        totalDistanceKm: 9.0,
+        totalAscentM: 620,
+        totalDescentM: 620,
+        totalElevationChangeM: 1240,
+        maxHikingCategory: 'Wanderweg',
+        difficultyStatus: 'mapped',
+        legs: [leg1, leg2],
+      ),
+      if (maxCategory == 'Alpinwanderweg')
+        Itinerary(
+          huts: [startHut, 'Martinsloch Biwak'],
+          overnightStays: 2,
+          days: 3,
+          totalDurationH: 8.5,
+          totalDistanceKm: 17.0,
+          totalAscentM: 1520,
+          totalDescentM: 820,
+          totalElevationChangeM: 2340,
+          maxHikingCategory: 'Alpinwanderweg',
+          difficultyStatus: 'mapped',
+          legs: [leg1, alpineLeg, leg2],
+        ),
+    ];
     return SearchResponse(
       startHut: startHut,
       days: 2,
-      resultCount: 1,
-      itineraries: [
-        Itinerary(
-          huts: [startHut],
-          overnightStays: 1,
-          days: 2,
-          totalDurationH: 3.5,
-          totalDistanceKm: 9.0,
-          totalAscentM: 620,
-          totalDescentM: 620,
-          totalElevationChangeM: 1240,
-          maxHikingCategory: 'Wanderweg',
-          difficultyStatus: 'mapped',
-          legs: [leg1, leg2],
-        ),
-      ],
+      resultCount: itineraries.length,
+      itineraries: itineraries,
     );
   }
 
@@ -363,10 +393,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Segnespass Mountain Lodge'), findsOneWidget);
 
-    // Add the leg
-    await tester.ensureVisible(find.text('Add hike'));
+    // Add the first leg (Segnespass Mountain Lodge, Bergwanderweg)
+    final firstAdd = find.text('Add hike').first;
+    await tester.ensureVisible(firstAdd);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add hike'));
+    await tester.tap(firstAdd);
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).first, const Offset(0, 350));
     await tester.pumpAndSettle();
@@ -408,10 +439,10 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
-    // Hike to Segnespass Mountain Lodge
+    // Hike to Segnespass Mountain Lodge (first candidate, Bergwanderweg)
     await tester.drag(find.byType(ListView).first, const Offset(0, -350));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add hike'));
+    await tester.tap(find.text('Add hike').first);
     await tester.pumpAndSettle();
 
     // Segneshütte is not excluded and is suggested again for revisiting
@@ -431,7 +462,7 @@ void main() {
   });
 
   testWidgets(
-      'Alpinwanderweg defaults hidden, requires one-time disclaimer, and shows inline warning',
+      'All difficulties enabled by default, T4-T6 visually distinct, and per-selection warning supports Dont show again',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1280, 900);
@@ -442,6 +473,9 @@ void main() {
     await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
+    // Defaults to Alpinwanderweg (all difficulties enabled)
+    expect(find.text('Alpinwanderweg (T4–T6)'), findsOneWidget);
+
     // Select starting hut
     final input = find.byType(TextField).first;
     await tester.tap(input);
@@ -451,59 +485,126 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
-    // Defaults to Bergwanderweg; Alpinwanderweg candidate is hidden
-    expect(fakeApi.lastNextHutsMaxCategory, 'Bergwanderweg');
-    expect(find.text('Martinsloch Biwak'), findsNothing);
-
-    // Tapping T4–T6 opens the safety disclaimer dialog
-    await tester.tap(find.text('T4–T6'));
-    await tester.pumpAndSettle();
-    expect(find.text('Enable Alpinwanderweg (T4–T6)?'), findsOneWidget);
-    expect(find.textContaining('official route descriptions'), findsOneWidget);
-
-    // Cancelling keeps Bergwanderweg
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(fakeApi.lastNextHutsMaxCategory, 'Bergwanderweg');
-    expect(find.text('Martinsloch Biwak'), findsNothing);
-
-    // Confirming enables Alpinwanderweg, persists preference, and loads alpine candidate
-    await tester.tap(find.text('T4–T6'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('I understand, enable'));
-    await tester.pumpAndSettle();
+    // Requests Alpinwanderweg by default and shows alpine candidate immediately
     expect(fakeApi.lastNextHutsMaxCategory, 'Alpinwanderweg');
-
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getBool('viamontana_alpine_disclaimer_accepted'), isTrue);
-
-    // Scroll down to reveal the Alpinwanderweg candidate card and add it
     await tester.drag(find.byType(ListView).first, const Offset(0, -400));
     await tester.pumpAndSettle();
     expect(find.text('Martinsloch Biwak'), findsOneWidget);
 
+    // Verify visual distinction on the map:
+    // 1) Candidate polyline layer has 1 line for Bergwanderweg + 2 layered lines
+    //    (Alpine Blue casing + dotted option stripe) for Alpinwanderweg = 3 polylines.
+    final candidateLayer = tester.widget<PolylineLayer<NextHut>>(
+      find.byType(PolylineLayer<NextHut>),
+    );
+    expect(candidateLayer.polylines.length, 3);
+    expect(
+      candidateLayer.polylines.any(
+        (p) =>
+            p.hitValue?.destinationHut == 'Martinsloch Biwak' &&
+            p.color.toARGB32() == const Color(0xFF1565C0).withValues(alpha: 0.92).toARGB32(),
+      ),
+      isTrue,
+    );
+    // 2) Candidate hut marker for Martinsloch Biwak has isAlpine = true
+    final alpineMarkers = tester
+        .widgetList<HutMarkerWidget>(find.byType(HutMarkerWidget))
+        .where((m) => m.isAlpine)
+        .toList();
+    expect(alpineMarkers.length, 1);
+    expect(alpineMarkers.first.name, contains('Martinsloch Biwak'));
+
+    // Switching difficulty filter down to T2-T3 and back to T4-T6 does NOT open a dialog
+    await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('T2–T3'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastNextHutsMaxCategory, 'Bergwanderweg');
+    await tester.tap(find.text('T4–T6'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsNothing);
+    expect(fakeApi.lastNextHutsMaxCategory, 'Alpinwanderweg');
+
+    // Selecting the Alpinwanderweg leg triggers the selection warning dialog
+    await tester.drag(find.byType(ListView).first, const Offset(0, -450));
+    await tester.pumpAndSettle();
     final addButtons = find.text('Add hike');
     await tester.ensureVisible(addButtons.last);
     await tester.pumpAndSettle();
     await tester.tap(addButtons.last);
     await tester.pumpAndSettle();
 
-    // Scroll back up to inspect the trip summary card and its inline warning banner
-    await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsOneWidget);
+    expect(find.text("Don't show this warning again"), findsOneWidget);
+
+    // Cancelling does not add the leg or persist dismissal
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('→ Martinsloch Biwak'), findsNothing);
+    var prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('viamontana_alpine_warning_dismissed'), isNull);
+
+    // Continuing WITHOUT checking "Don't show again" adds the leg and shows inline banner
+    await tester.tap(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue anyway'));
+    await tester.pumpAndSettle();
+
+    prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('viamontana_alpine_warning_dismissed'), isNull);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, 450));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('→ Martinsloch Biwak'), findsOneWidget);
+    expect(find.byType(AlpineWarningBanner), findsOneWidget);
+
+    // Undo and select again: warning appears again; now check "Don't show again"
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsOneWidget);
+    await tester.tap(find.text("Don't show this warning again"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue anyway'));
+    await tester.pumpAndSettle();
+
+    prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('viamontana_alpine_warning_dismissed'), isTrue);
+
+    // Undo and select a third time: warning dialog is now suppressed
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsNothing);
+
+    // Inline AlpineWarningBanner still remains visible in the trip summary
+    await tester.drag(find.byType(ListView).first, const Offset(0, 600));
     await tester.pumpAndSettle();
     expect(find.byType(AlpineWarningBanner), findsOneWidget);
-    expect(
-      find.textContaining('Check the official hut route descriptions'),
-      findsOneWidget,
-    );
+
+    // Reset returns max difficulty to Alpinwanderweg
+    await tester.tap(find.text('T1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alpinwanderweg (T4–T6)'), findsOneWidget);
   });
 
   testWidgets(
-      'Persisted disclaimer skips popup on fresh launch while defaulting to Bergwanderweg',
+      'Find itineraries prompts on manual T4-T6 selection and fresh launch respects persisted dismissal',
       (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({
-      'viamontana_alpine_disclaimer_accepted': true,
-    });
+    SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -512,14 +613,62 @@ void main() {
     await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
-    // Still defaults to Bergwanderweg on fresh launch
-    expect(find.text('Bergwanderweg (T2–T3)'), findsOneWidget);
-
-    // Switching to T4–T6 does not show the disclaimer dialog again
-    await tester.tap(find.text('T4–T6'));
+    // Switch to Find itineraries and run a search
+    await tester.tap(find.text('Find itineraries'));
     await tester.pumpAndSettle();
-    expect(find.text('Enable Alpinwanderweg (T4–T6)?'), findsNothing);
-    expect(find.text('Alpinwanderweg (T4–T6)'), findsOneWidget);
+
+    final searchInput = find.byType(TextField).first;
+    await tester.tap(searchInput);
+    await tester.pumpAndSettle();
+    await tester.enterText(searchInput, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Search routes'));
+    await tester.pumpAndSettle();
+
+    // Auto-selected Option 1 (Wanderweg) does not open dialog
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsNothing);
+
+    // Scroll down to reveal Option 2 (Alpinwanderweg) and tap it
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('Option 2'), findsOneWidget);
+    await tester.tap(find.text('Option 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsOneWidget);
+
+    // Confirm with "Don't show again"
+    await tester.tap(find.text("Don't show this warning again"));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue anyway'));
+    await tester.pumpAndSettle();
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('viamontana_alpine_warning_dismissed'), isTrue);
+
+    // Fresh launch with persisted dismissal skips dialog when selecting T4-T6
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
+    await tester.pumpAndSettle();
+
+    final input = find.byType(TextField).first;
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add hike').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Alpinwanderweg (T4–T6) selected'), findsNothing);
   });
 
   testWidgets('HomeScreen shows Retry on initial load timeout and recovers', (
@@ -747,10 +896,10 @@ void main() {
     // Open dropdown and select DE
     await tester.tap(find.text('EN'));
     await tester.pumpAndSettle();
-    expect(find.text('DE · Deutsch'), findsOneWidget);
-    expect(find.text('FR · Français'), findsOneWidget);
-    expect(find.text('IT · Italiano'), findsOneWidget);
-    await tester.tap(find.text('DE · Deutsch'));
+    expect(find.text('DE'), findsOneWidget);
+    expect(find.text('FR'), findsOneWidget);
+    expect(find.text('IT'), findsOneWidget);
+    await tester.tap(find.text('DE'));
     await tester.pumpAndSettle();
 
     expect(find.text('Translations are coming soon'), findsNothing);
@@ -774,22 +923,22 @@ void main() {
     // Switch to FR and check localized French difficulty name
     await tester.tap(find.text('DE'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('FR · Français'));
+    await tester.tap(find.text('FR'));
     await tester.pumpAndSettle();
     expect(find.text('Créer un circuit'), findsOneWidget);
     expect(
-      find.text('Chemin de randonnée de montagne (T2–T3)'),
+      find.text('Chemin de randonnée alpine (T4–T6)'),
       findsOneWidget,
     );
 
     // Switch to IT and check localized Italian difficulty name
     await tester.tap(find.text('FR'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('IT · Italiano'));
+    await tester.tap(find.text('IT'));
     await tester.pumpAndSettle();
     expect(find.text('Crea tour'), findsOneWidget);
     expect(
-      find.text('Sentiero escursionistico di montagna (T2–T3)'),
+      find.text('Sentiero escursionistico alpino (T4–T6)'),
       findsOneWidget,
     );
   });

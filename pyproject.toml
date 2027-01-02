@@ -18,13 +18,11 @@ dependencies = [
   "requests",
   "pyarrow",
   "pytest",
-  "reportlab",
   "pillow",
 ]
 
 [project.optional-dependencies]
 prototype = ["streamlit"]
-api = ["fastapi", "uvicorn"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -38,11 +36,5 @@ py-modules = [
   "fill_hiking_route_database",
   "geometry_codec",
   "db_schema",
-  "planner",
-  "export_service",
-  "gpx_export",
-  "elevation_profile",
-  "map_renderer",
-  "pdf_export",
-  "app",
+  "export_flutter_data",
 ]

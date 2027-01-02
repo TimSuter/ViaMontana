@@ -73,7 +73,7 @@ DEM elevation artifacts).
 
 At runtime, five fitness levels scale **all** walking legs (hut-to-hut stages
 and PT arrival/departure access walks) as well as `min_duration_h` /
-`max_duration_h` filtering and ranking (`fitness_level=1..5` on the API):
+`max_duration_h` filtering and ranking (`FitnessLevel` levels `1..5`):
 
 | Level | Label | Duration Multiplier | Pace |
 | :---: | :--- | :---: | :--- |
@@ -137,9 +137,6 @@ abstraction ready for mobile targets later.
   `fill_hiking_route_database.py`, `research/`, `export_flutter_data.py`):
   Builds the swisstopo NetworkX graph, populates `data/viamontana.sqlite`, and
   exports deterministic `.json.gz` shards + optimized logo into `flutter_app/assets/`.
-- **Legacy FastAPI Reference Oracle** (`app.py`, `planner.py`,
-  `export_service.py`, `gpx_export.py`, `pdf_export.py`): Kept untouched as a
-  golden parity oracle for automated tests; not required at runtime.
 
 ## Running Locally
 
@@ -174,12 +171,6 @@ runs `flutter analyze --no-fatal-infos`, `flutter test`, and
 `flutter build web --release`, and deploys `flutter_app/build/web` to GitHub
 Pages on every push to `main` (since the compact `.json.gz` assets are committed
 under `flutter_app/assets/data/`, CI builds require no `viamontana.sqlite`).
-
-*(Optional)* To run the legacy FastAPI reference server on `http://127.0.0.1:8000`:
-
-```powershell
-.\.venv\Scripts\uvicorn.exe app:app --reload
-```
 
 ## Offline Data & Route Database
 

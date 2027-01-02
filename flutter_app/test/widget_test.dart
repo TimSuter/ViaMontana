@@ -1,21 +1,17 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viamontana_app/models/models.dart';
 import 'package:viamontana_app/screens/home_screen.dart';
-import 'package:viamontana_app/services/api_client.dart';
+import 'package:viamontana_app/services/viamontana_service.dart';
 import 'package:viamontana_app/theme/app_theme.dart';
 import 'package:viamontana_app/widgets/difficulty_widgets.dart';
 
-class _FakeApiClient extends ViaMontanaApiClient {
-  _FakeApiClient() : super(baseUrl: 'http://127.0.0.1:8000');
+class _FakeApiClient implements ViaMontanaService {
 
   String? lastNextHutsMaxCategory;
   String? lastSearchMaxCategory;
@@ -269,6 +265,9 @@ class _FakeApiClient extends ViaMontanaApiClient {
       mimeType: 'application/pdf',
     );
   }
+
+  @override
+  void dispose() {}
 }
 
 void main() {
@@ -522,22 +521,6 @@ void main() {
     expect(find.text('Alpinwanderweg (T4–T6)'), findsOneWidget);
   });
 
-  test('ViaMontanaApiClient throws TimeoutException when request hangs', () async {
-    final hangingClient = MockClient(
-      (_) => Completer<http.Response>().future,
-    );
-    final api = ViaMontanaApiClient(
-      baseUrl: 'http://127.0.0.1:8000',
-      client: hangingClient,
-      requestTimeout: const Duration(milliseconds: 50),
-    );
-    await expectLater(
-      api.fetchHutMarkers(),
-      throwsA(isA<TimeoutException>()),
-    );
-    api.dispose();
-  });
-
   testWidgets('HomeScreen shows Retry on initial load timeout and recovers', (
     WidgetTester tester,
   ) async {
@@ -672,71 +655,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Leisurely · +30% time'), findsOneWidget);
-  });
-
-  test('ViaMontanaApiClient exports GPX and PDF with parsed filenames', () async {
-    String? capturedPath;
-    Map<String, dynamic>? capturedBody;
-
-    final mockClient = MockClient((request) async {
-      capturedPath = request.url.path;
-      capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
-      if (request.url.path == '/api/export/gpx') {
-        return http.Response.bytes(
-          [80, 75, 3, 4],
-          200,
-          headers: {
-            'content-disposition':
-                'attachment; filename="viamontana_a_to_b_gpx.zip"',
-          },
-        );
-      }
-      return http.Response.bytes(
-        [37, 80, 68, 70, 45],
-        200,
-        headers: {
-          'content-disposition': 'attachment; filename="viamontana_a_to_b.pdf"',
-        },
-      );
-    });
-
-    final api = ViaMontanaApiClient(
-      baseUrl: 'http://127.0.0.1:8000',
-      client: mockClient,
-    );
-    final leg = RouteLeg(
-      kind: 'arrival',
-      accessHut: 'Segneshütte',
-      startHut: 'Flims Dorf',
-      destinationHut: 'Segneshütte',
-      durationH: 2.0,
-      distanceKm: 4.5,
-      ascentM: 600,
-      descentM: 20,
-      elevationChangeM: 620,
-      maxHikingCategory: 'Wanderweg',
-      difficultyStatus: 'mapped',
-    );
-
-    final gpx = await api.exportTripGpx(
-      legs: [leg],
-      fitnessLevel: FitnessLevel.fit,
-    );
-    expect(capturedPath, '/api/export/gpx');
-    expect(capturedBody!['fitness_level'], 4);
-    expect(gpx.filename, 'viamontana_a_to_b_gpx.zip');
-    expect(gpx.mimeType, 'application/zip');
-
-    final pdf = await api.exportTripPdf(
-      legs: [leg],
-      fitnessLevel: FitnessLevel.relaxed,
-      mapSource: 'osm',
-    );
-    expect(capturedPath, '/api/export/pdf');
-    expect(capturedBody!['fitness_level'], 2);
-    expect(capturedBody!['map_source'], 'osm');
-    expect(pdf.filename, 'viamontana_a_to_b.pdf');
-    expect(pdf.mimeType, 'application/pdf');
   });
 
   testWidgets('GPX and PDF download buttons work in Build a trip and Find itineraries', (

@@ -1,24 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import '../models/models.dart';
+import 'viamontana_service.dart';
 
-class ExportedFile {
-  const ExportedFile({
-    required this.bytes,
-    required this.filename,
-    required this.mimeType,
-  });
+export 'viamontana_service.dart' show ExportedFile, ViaMontanaService;
 
-  final Uint8List bytes;
-  final String filename;
-  final String mimeType;
-}
-
-class ViaMontanaApiClient {
+class ViaMontanaApiClient implements ViaMontanaService {
   ViaMontanaApiClient({
     String? baseUrl,
     http.Client? client,
@@ -58,6 +48,7 @@ class ViaMontanaApiClient {
     );
   }
 
+  @override
   Future<List<HutMarker>> fetchHutMarkers() async {
     final response = await _get(_uri('/api/hut-markers'));
     _ensureOk(response);
@@ -67,6 +58,7 @@ class ViaMontanaApiClient {
         .toList();
   }
 
+  @override
   Future<Set<String>> fetchAccessHuts() async {
     final response = await _get(_uri('/api/access-huts'));
     _ensureOk(response);
@@ -74,6 +66,7 @@ class ViaMontanaApiClient {
     return (data['huts'] as List<dynamic>).cast<String>().toSet();
   }
 
+  @override
   Future<List<NextHut>> fetchNextHuts({
     required String startHut,
     double minDurationH = 0,
@@ -109,6 +102,7 @@ class ViaMontanaApiClient {
         .toList();
   }
 
+  @override
   Future<RouteLeg?> fetchAccessLeg({
     required String hut,
     required String direction,
@@ -129,6 +123,7 @@ class ViaMontanaApiClient {
     );
   }
 
+  @override
   Future<SearchResponse> searchItineraries({
     required String startHut,
     required int days,
@@ -220,6 +215,7 @@ class ViaMontanaApiClient {
     return fallback;
   }
 
+  @override
   Future<ExportedFile> exportTripGpx({
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
@@ -241,6 +237,7 @@ class ViaMontanaApiClient {
     );
   }
 
+  @override
   Future<ExportedFile> exportTripPdf({
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
@@ -281,6 +278,7 @@ class ViaMontanaApiClient {
     throw Exception(message);
   }
 
+  @override
   void dispose() {
     _client.close();
   }

@@ -1,11 +1,11 @@
 {
-    "name": "viamontana_app",
-    "short_name": "viamontana_app",
+    "name": "ViaMontana",
+    "short_name": "ViaMontana",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F4F7F5",
+    "theme_color": "#2E5A44",
+    "description": "Swiss Alps hut-to-hut hiking planner powered by swisstopo trail data.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

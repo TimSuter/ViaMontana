@@ -8,8 +8,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
-import '../services/api_client.dart';
 import '../services/file_downloader.dart';
+import '../services/local_viamontana_service.dart';
+import '../services/viamontana_service.dart';
 import '../widgets/difficulty_widgets.dart';
 import '../widgets/fitness_level_selector.dart';
 import '../widgets/hut_marker_widget.dart';
@@ -35,7 +36,7 @@ class HomeScreen extends StatefulWidget {
 
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
-  final ViaMontanaApiClient? apiClient;
+  final ViaMontanaService? apiClient;
   final FileDownloadCallback? fileDownloader;
 
   @override
@@ -67,7 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
       'viamontana_alpine_disclaimer_accepted';
   static const String _fitnessLevelPrefKey = 'viamontana_fitness_level';
 
-  late final ViaMontanaApiClient _api;
+  late final ViaMontanaService _api;
   late final bool _ownsApi;
   final MapController _mapController = MapController();
   final LayerHitNotifier<NextHut> _candidateHitNotifier = ValueNotifier(null);
@@ -128,7 +129,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _ownsApi = widget.apiClient == null;
-    _api = widget.apiClient ?? ViaMontanaApiClient();
+    _api = widget.apiClient ?? LocalViaMontanaService();
     _candidateHitNotifier.addListener(_onCandidatePolylineHit);
     _loadDisclaimerPreference();
     _loadInitialData();
@@ -1536,7 +1537,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Could not connect to API: $_loadError',
+                        'Failed to load route data: $_loadError',
                         style: TextStyle(color: scheme.onErrorContainer),
                       ),
                     ),

@@ -1,15 +1,21 @@
 # ViaMontana
 
-ViaMontana is a local-first multiday hiking planner between Swiss mountain huts.
+ViaMontana is a **pure-Flutter, static-host-ready** multiday hiking planner
+between Swiss mountain huts — no runtime backend server required.
 
-It uses precomputed hut-to-hut and public-transport (PT) access routes stored in
-a compact, normalized SQLite database (`data/viamontana.sqlite`). During offline
-preprocessing, ViaMontana loads hut data, builds a swisstopo hiking trail graph,
-precomputes feasible daily hiking legs and PT access walks, simplifies and
-encodes their geometries, and writes everything to SQLite.
+During offline preprocessing, ViaMontana loads hut data, builds a swisstopo
+hiking trail graph, precomputes feasible daily hiking legs and public-transport
+(PT) access walks, simplifies and encodes their geometries into a compact SQLite
+database (`data/viamontana.sqlite`), and exports them via
+`export_flutter_data.py` into compressed static assets bundled with the Flutter
+app (`flutter_app/assets/data/`):
 
-The live app never loads the full trail graph during user requests — it queries
-only `data/viamontana.sqlite`.
+- **`graph.json.gz`** (~367 KB): All 526 huts, 390 PT stops, 17,896 directed
+  route edges, 526 access routes, and a geometry→shard index. Loaded once on
+  startup for instant map rendering and in-browser routing.
+- **`geom_00..23.json.gz`** (22 spatial shards, ~3.45 MB total, ~83 KB median):
+  Precision-5 Google Encoded Polylines partitioned across a 6×4 spatial grid and
+  fetched lazily on demand.
 
 ## Features
 
@@ -90,27 +96,30 @@ their fitness level in the filter panel:
 
 Both **Build a trip** (any trip with at least one leg) and **Find itineraries**
 (for the selected itinerary, alongside expandable **Trip details**) include
-one-click export buttons backed by the FastAPI server:
+one-click client-side export buttons implemented in pure Dart:
 
-- **Download GPX** (`POST /api/export/gpx`): Generates a `.zip` archive
-  containing `00_overall_trip.gpx` (ordered, deduplicated waypoints with hut
-  altitudes plus one `<trk>` per leg) and one numbered GPX 1.1 file per stage
-  (arrival, hut-to-hut hikes, and departure). Works completely offline with no
-  external API calls.
-- **Download PDF** (`POST /api/export/pdf`): Generates a compact, print-ready
-  A4 trip guide (`reportlab` + `pillow`):
-  - **Page 1 — Trip Overview**: ViaMontana branding, trip title, selected
-    fitness pace, KPI totals strip, conditional Alpine `T4–T6` warning banner,
-    full-trip overview map matching your active **Swisstopo** or **OSM** layer,
-    and a stage-by-stage summary table.
+- **Download GPX** (`GpxExportService`, `package:archive`): Generates a `.zip`
+  archive directly in the browser containing `00_overall_trip.gpx` (ordered,
+  deduplicated waypoints with hut altitudes plus one `<trk>` per leg) and one
+  numbered GPX 1.1 file per stage (arrival, hut-to-hut hikes, and departure).
+  Works completely offline with no external API calls.
+- **Download PDF** (`PdfExportService`, `package:pdf` + `package:image`):
+  Generates a compact, print-ready A4 trip guide directly in the browser:
+  - **Page 1 — Trip Overview**: ViaMontana branding (`assets/images/logo.png`),
+    trip title, selected fitness pace, KPI totals strip, conditional Alpine
+    `T4–T6` warning banner, full-trip overview map matching your active
+    **Swisstopo** or **OSM** layer (stitched raster basemap tiles with crisp PDF
+    vector routes, markers, label pills, and scale bar), and a stage-by-stage
+    summary table.
   - **Pages 2+ — Stage Details (2 legs per A4 page)**: Stage pill, route title,
     Swiss trail-color difficulty badge, duration (including standard signpost
     pace when customized), distance, ascent/descent, side-by-side leg map and
     **swisstopo elevation profile chart** (with peak elevation labeled), WGS84
     endpoint coordinates/altitudes, and access/alpine notes.
-  - Maps and elevation profiles are fetched from swisstopo / OpenStreetMap with
-    in-memory LRU caching and fall back gracefully to a built-in vector map and
-    altitude summary when offline.
+  - Map tiles and elevation profiles are fetched directly from swisstopo /
+    OpenStreetMap (all return `Access-Control-Allow-Origin: *`) with in-memory
+    caching and fall back gracefully to a built-in vector grid map and altitude
+    summary when offline.
 
 On Flutter Web, downloads are triggered via a browser Blob download
 (`flutter_app/lib/services/file_downloader_web.dart`), behind a platform
@@ -118,54 +127,25 @@ abstraction ready for mobile targets later.
 
 ## Architecture
 
-- **Backend** (`app.py`, `planner.py`, `db_schema.py`, `geometry_codec.py`,
-  `export_service.py`, `gpx_export.py`, `elevation_profile.py`,
-  `map_renderer.py`, `pdf_export.py`):
-  Pure-Python query/routing and export logic wrapped in a FastAPI server
-  reading `data/viamontana.sqlite` in read-only mode, with localhost CORS
-  enabled (and `Content-Disposition` exposed) for Flutter Web development.
-- **Flutter Frontend** (`flutter_app/`): Primary cross-platform Material Design 3
-  app (Web first, with `android/` and `ios/` scaffolding) using `flutter_map`
-  (OpenStreetMap and swisstopo + Wanderwege tile layers).
-- **Offline Data Pipeline** (`find_hiking_routes.py`,
-  `fill_hiking_route_database.py`, `research/`): Builds the swisstopo NetworkX
-  graph and populates `data/viamontana.sqlite`.
+- **Pure-Flutter App** (`flutter_app/`): Primary cross-platform Material Design
+  3 app (Web first, static-host ready, with `android/` and `ios/` scaffolding)
+  using `flutter_map` (OpenStreetMap and swisstopo + Wanderwege tile layers).
+  All routing, itinerary search, GPX ZIP export, and A4 PDF generation run
+  client-side in pure Dart via `LocalViaMontanaService` over
+  `assets/data/*.json.gz`.
+- **Offline Data Pipeline & Asset Exporter** (`find_hiking_routes.py`,
+  `fill_hiking_route_database.py`, `research/`, `export_flutter_data.py`):
+  Builds the swisstopo NetworkX graph, populates `data/viamontana.sqlite`, and
+  exports deterministic `.json.gz` shards + optimized logo into `flutter_app/assets/`.
+- **Legacy FastAPI Reference Oracle** (`app.py`, `planner.py`,
+  `export_service.py`, `gpx_export.py`, `pdf_export.py`): Kept untouched as a
+  golden parity oracle for automated tests; not required at runtime.
 
 ## Running Locally
 
-### 1. Backend API (FastAPI)
+No Python server is required to run ViaMontana locally.
 
-Install the dependencies (including API extras) in the local `.venv` if not
-already installed:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[api]"
-```
-
-PDF and map rendering additionally require `reportlab` and `pillow` (listed in
-`pyproject.toml` dependencies).
-
-Start the FastAPI server:
-
-```powershell
-.\.venv\Scripts\uvicorn.exe app:app --reload
-```
-
-The API runs at `http://127.0.0.1:8000` (interactive OpenAPI docs at `/docs`).
-
-If port `8000` is occupied by a stale Python process on Windows (`WinError 10013`),
-stop it or run on another port:
-
-```powershell
-Get-Process python
-Stop-Process -Id <PROCESS_ID>
-# or use another port:
-.\.venv\Scripts\uvicorn.exe app:app --reload --host 127.0.0.1 --port 8080
-```
-
-### 2. Flutter App (`flutter_app/`)
-
-Run the Material Design 3 Flutter app in Chrome from `flutter_app/`:
+### 1. Live Development Mode (Chrome)
 
 ```powershell
 cd flutter_app
@@ -173,16 +153,32 @@ flutter pub get
 flutter run -d chrome
 ```
 
-To point the Flutter app at a custom API URL:
+### 2. Production Static Web Build
+
+Build the release bundle and serve `flutter_app/build/web` with any static file
+server:
 
 ```powershell
-flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8080
+cd flutter_app
+flutter build web --release
+cd build\web
+..\..\.venv\Scripts\python.exe -m http.server 8080
 ```
 
-To build a production Web bundle:
+Then open `http://localhost:8080` in your browser.
+
+### 3. Static Web Hosting (GitHub Pages)
+
+The repository includes `.github/workflows/deploy_web.yml`, which automatically
+runs `flutter analyze --no-fatal-infos`, `flutter test`, and
+`flutter build web --release`, and deploys `flutter_app/build/web` to GitHub
+Pages on every push to `main` (since the compact `.json.gz` assets are committed
+under `flutter_app/assets/data/`, CI builds require no `viamontana.sqlite`).
+
+*(Optional)* To run the legacy FastAPI reference server on `http://127.0.0.1:8000`:
 
 ```powershell
-flutter build web
+.\.venv\Scripts\uvicorn.exe app:app --reload
 ```
 
 ## Offline Data & Route Database
@@ -265,7 +261,16 @@ The exporter reads `research/hut_pt_access_candidates.csv` and the cached trail
 graph, and populates `pt_stops`, `access_routes`, and `geometries` in
 `data/viamontana.sqlite`.
 
-### 4. Standalone Route Exploration (`find_hiking_routes.py`)
+### 4. Export Static Flutter Assets (`export_flutter_data.py`)
+
+After rebuilding `data/viamontana.sqlite` (or updating `media/logo.png`),
+regenerate the deterministic `.json.gz` assets bundled in `flutter_app/assets/`:
+
+```powershell
+.\.venv\Scripts\python.exe export_flutter_data.py
+```
+
+### 5. Standalone Route Exploration (`find_hiking_routes.py`)
 
 You can also run `find_hiking_routes.py` directly for ad-hoc CSV/Folium map
 exports:
@@ -338,6 +343,9 @@ flutter test
 
 ## Development Principles
 
-- Keep business logic pure Python (`planner.py` is testable without a web server).
-- Keep data formats compact, normalized, and reproducible.
-- Avoid paid APIs during local development.
+- Keep runtime logic 100% pure Dart (`LocalPlanner`, `GpxExportService`,
+  `PdfExportService`) so the app deploys as a static web bundle or native mobile
+  app with zero backend server.
+- Keep data formats compact, normalized, and reproducible (deterministic
+  `mtime=0` gzip shards exported from `data/viamontana.sqlite`).
+- Avoid paid APIs during local development and hosting.

@@ -374,6 +374,50 @@ double _pow10(int n) {
   return value;
 }
 
+void _encodeSignedValue(int value, StringBuffer output) {
+  // Pure arithmetic avoids bitwise `~` on negative ints (unsigned 32-bit in Dart2JS).
+  var encoded = value < 0 ? -(value * 2) - 1 : value * 2;
+  while (encoded >= 0x20) {
+    output.writeCharCode((0x20 | (encoded & 0x1f)) + 63);
+    encoded = encoded ~/ 32;
+  }
+  output.writeCharCode(encoded + 63);
+}
+
+/// Encodes LatLng points using Google Encoded Polyline format (precision 1e5).
+///
+/// Uses pure integer arithmetic so negative deltas encode identically on both
+/// Dart VM and Dart2JS.
+String encodePolyline(List<LatLng> points, {int precision = 5}) {
+  if (points.length < 2) return '';
+  final factor = _pow10(precision);
+  final out = StringBuffer();
+  var prevLat = 0;
+  var prevLng = 0;
+  for (final pt in points) {
+    final latI = (pt.latitude * factor).round();
+    final lngI = (pt.longitude * factor).round();
+    _encodeSignedValue(latI - prevLat, out);
+    _encodeSignedValue(lngI - prevLng, out);
+    prevLat = latI;
+    prevLng = lngI;
+  }
+  return out.toString();
+}
+
+/// Reverses a Google Encoded Polyline string.
+String reversePolyline(String encoded, {int precision = 5}) {
+  final pts = decodePolyline(encoded, precision: precision);
+  if (pts.length < 2) return encoded;
+  return encodePolyline(pts.reversed.toList(growable: false), precision: precision);
+}
+
+/// Scales a base hiking duration by [fitnessLevel], rounded to 3 decimals
+/// (matching Python's `planner.scale_duration_h`).
+double scaleDurationH(double durationH, FitnessLevel fitnessLevel) {
+  return (durationH * fitnessLevel.durationMultiplier * 1000.0).round() / 1000.0;
+}
+
 /// Parses a WKT LINESTRING (lon lat, ...) into LatLng points.
 List<LatLng> parseLineStringWkt(String wkt) {
   final start = wkt.indexOf('(');

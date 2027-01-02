@@ -9,7 +9,7 @@
 #>
 [CmdletBinding()]
 param(
-    [double]$SimplifyToleranceM = 20.0,
+    [double]$SimplifyToleranceM = 10.0,
     [double]$MinHours = 1.0,
     [double]$MaxHours = 18.0,
     [string]$InclusionCsv = "hut_inclusion.csv",

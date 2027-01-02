@@ -38,9 +38,10 @@ void main() {
     expect(
       nextStd.map((n) => (n.destinationHut, n.durationH, n.isSuggestion, n.maxHikingCategory)).toList(),
       [
-        ('Berghaus Bargis', 3.65, true, 'Bergwanderweg'),
-        ('Panixerpasshütte', 7.4, true, 'Bergwanderweg'),
-        ('Dieli-Hütte', 6.92, true, 'Bergwanderweg'),
+        ('Berghaus Bargis', 4.2, false, 'Bergwanderweg'),
+        ('Dieli-Hütte', 7.95, true, 'Bergwanderweg'),
+        ('Panixerpasshütte', 8.51, true, 'Bergwanderweg'),
+        ('Segnespass Mountain Lodge', 2.34, true, 'Bergwanderweg'),
       ],
     );
     // Every returned next hut must have a decodable polyline
@@ -107,7 +108,7 @@ void main() {
     expect(search.resultCount, 1);
     final top = search.itineraries.first;
     expect(top.huts, ['Segneshütte', 'Berghaus Bargis']);
-    expect(top.totalDurationH, 3.66);
+    expect(top.totalDurationH, 4.21);
     expect(top.totalDistanceKm, 11.32);
     expect(top.maxHikingCategory, 'Bergwanderweg');
     for (final leg in top.legs) {

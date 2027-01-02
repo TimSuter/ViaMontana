@@ -10,10 +10,10 @@ database (`data/viamontana.sqlite`), and exports them via
 `export_flutter_data.py` into compressed static assets bundled with the Flutter
 app (`flutter_app/assets/data/`):
 
-- **`graph.json.gz`** (~367 KB): All 526 huts, 390 PT stops, 17,896 directed
+- **`graph.json.gz`** (~312 KB): All 526 huts, 390 PT stops, 14,880 directed
   route edges, 526 access routes, and a geometry→shard index. Loaded once on
   startup for instant map rendering and in-browser routing.
-- **`geom_00..23.json.gz`** (22 spatial shards, ~3.45 MB total, ~83 KB median):
+- **`geom_00..23.json.gz`** (22 spatial shards, ~2.73 MB total):
   Precision-5 Google Encoded Polylines partitioned across a 6×4 spatial grid and
   fetched lazily on demand.
 
@@ -66,9 +66,9 @@ Because swisstopo data groups `T4–T6` together and cannot distinguish `T4` fro
 ### Fitness Levels & Hiking Time
 
 Baseline hiking times are precomputed per 3D swisstopo trail segment using a
-calibrated **Tobler's hiking function** ($v(s) = 5.0 \cdot e^{-3.5|s + 0.05|}\text{ km/h}$,
-giving $\approx 4.2\text{ km/h}$ on flat terrain to match official *Schweizer
-Wanderwege* signposts, with local slopes clamped to $\pm 100\%$ to guard against
+calibrated **Tobler's hiking function** ($v(s) = 4.35 \cdot e^{-3.5|s + 0.05|}\text{ km/h}$,
+giving $\approx 3.65\text{ km/h}$ on flat terrain to match official *Schweizer
+Wanderwege* / SAC signposts, with local slopes clamped to $\pm 100\%$ to guard against
 DEM elevation artifacts).
 
 At runtime, five fitness levels scale **all** walking legs (hut-to-hut stages
@@ -210,8 +210,8 @@ build):
 # Clean rebuild into a fresh SQLite file (backs up previous DB to .bak on success):
 powershell -ExecutionPolicy Bypass -File .\rebuild_database.ps1 -Clean
 
-# Clean rebuild with higher geometry detail (10 m Douglas-Peucker tolerance):
-powershell -ExecutionPolicy Bypass -File .\rebuild_database.ps1 -Clean -SimplifyToleranceM 10
+# Clean rebuild with custom geometry detail (e.g., 5 m Douglas-Peucker tolerance):
+powershell -ExecutionPolicy Bypass -File .\rebuild_database.ps1 -Clean -SimplifyToleranceM 5
 ```
 
 You can also run each step manually as shown below.
@@ -220,7 +220,7 @@ You can also run each step manually as shown below.
 
 `fill_hiking_route_database.py` uses `find_hiking_routes.py` and the official
 swisstopo `swissTLM3D Wanderwege` GeoPackage (automatically downloaded and
-cached as a NetworkX graph in `data/swisstopo_wanderwege/`, schema v4) to
+cached as a NetworkX graph in `data/swisstopo_wanderwege/`, schema v5) to
 populate the `huts`, `routes`, `geometries`, and `metadata` tables in
 `data/viamontana.sqlite`. Shortest paths are computed with a compact
 `scipy.sparse.csgraph.dijkstra` CSR index for low memory usage and fast
@@ -237,15 +237,15 @@ Default constraints:
 - minimum duration: `1.0` hour (at Level 3 Standard pace)
 - maximum duration: `18.0` hours (at Level 3 Standard pace)
 - nearest-neighbor hut radius: `30` km
-- hiking-time model: calibrated Tobler (`--tobler-max-speed-kmh 5.0`)
-- geometry simplification: `--simplify-tolerance-m 20.0` (in meters; `0` disables simplification)
+- hiking-time model: calibrated Tobler (`--tobler-max-speed-kmh 4.35`)
+- geometry simplification: `--simplify-tolerance-m 10.0` (in meters; `0` disables simplification)
 - included huts only: `include_in_evaluation == 1` (when `--inclusion-csv` is passed, any enabled hut in the CSV missing from `my_geodataframe.pkl`, such as manually added huts, is automatically appended from its CSV coordinates)
 
 Useful options:
 
 ```powershell
-# Filter huts directly from the manual review CSV with 10 m geometry tolerance:
-.\.venv\Scripts\python.exe fill_hiking_route_database.py --inclusion-csv .\hut_inclusion.csv --simplify-tolerance-m 10
+# Filter huts directly from the manual review CSV:
+.\.venv\Scripts\python.exe fill_hiking_route_database.py --inclusion-csv .\hut_inclusion.csv
 
 # Force a rebuild of the cached NetworkX trail graph:
 .\.venv\Scripts\python.exe fill_hiking_route_database.py --rebuild-graph
@@ -259,12 +259,12 @@ between `A -> B` and `B -> A` via `is_reversed`.
 ### 3. Precompute Public Transport Access Routes
 
 Run the two research scripts in order to compute candidate PT stops (up to
-`18.0` hours on the v4 Tobler graph) and export the access legs into
+`18.0` hours on the v5 Tobler graph) and export the access legs into
 `data/viamontana.sqlite`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m research.compute_pt_access_candidates
-.\.venv\Scripts\python.exe -m research.export_pt_access_routes --simplify-tolerance-m 20
+.\.venv\Scripts\python.exe -m research.export_pt_access_routes
 ```
 
 The exporter reads `research/hut_pt_access_candidates.csv` and the cached trail

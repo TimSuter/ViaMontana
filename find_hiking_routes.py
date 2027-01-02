@@ -64,7 +64,7 @@ DEFAULT_MAX_MAP_ITINERARIES = 25
 DEFAULT_NEIGHBOR_RADIUS_KM = 20.0
 DEFAULT_MIN_HOURS = 5.0
 DEFAULT_MAX_HOURS = 8.0
-DEFAULT_TOBLER_MAX_SPEED_KMH = 5.0  # ~4.20 km/h flat (Swiss Wanderwege signpost pace)
+DEFAULT_TOBLER_MAX_SPEED_KMH = 4.35  # ~3.65 km/h flat (SAC / Swiss Wanderwege signpost pace)
 TOBLER_SLOPE_DECAY = 3.5
 TOBLER_OPTIMAL_SLOPE = -0.05
 TOBLER_MAX_ABS_SLOPE = 1.0  # clamp +/-100% grade (~45 deg) to guard against DEM z-jitter
@@ -102,7 +102,7 @@ ITINERARY_COLUMNS = [
     "leg_geometry_wkts",
 ]
 
-GRAPH_SCHEMA_VERSION = "4"
+GRAPH_SCHEMA_VERSION = "5"
 HIKING_CATEGORY_RANK_BY_LABEL = {
     "Wanderweg": 1,
     "Bergwanderweg": 2,
@@ -181,7 +181,7 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_TOBLER_MAX_SPEED_KMH,
         help=(
             "Calibrated Tobler maximum walking speed (km/h at -5%% slope). "
-            f"Defaults to {DEFAULT_TOBLER_MAX_SPEED_KMH:g} (~4.2 km/h flat)."
+            f"Defaults to {DEFAULT_TOBLER_MAX_SPEED_KMH:g} (~3.65 km/h flat)."
         ),
     )
     parser.add_argument(
@@ -503,6 +503,15 @@ def load_or_build_graph(args: argparse.Namespace) -> nx.DiGraph:
             print(
                 "Cached graph does not include the current difficulty metadata; "
                 "rebuilding it."
+            )
+        elif not math.isclose(
+            float(graph.graph.get("tobler_max_speed_kmh", 0.0)),
+            float(args.tobler_max_speed_kmh),
+            rel_tol=1e-6,
+        ):
+            print(
+                "Cached graph Tobler speed does not match "
+                f"{args.tobler_max_speed_kmh:g} km/h; rebuilding it."
             )
         else:
             print(

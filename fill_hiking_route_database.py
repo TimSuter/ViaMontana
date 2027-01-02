@@ -87,7 +87,7 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_TOBLER_MAX_SPEED_KMH,
         help=(
             "Calibrated Tobler maximum walking speed (km/h at -5%% slope). "
-            f"Defaults to {DEFAULT_TOBLER_MAX_SPEED_KMH:g} (~4.2 km/h flat)."
+            f"Defaults to {DEFAULT_TOBLER_MAX_SPEED_KMH:g} (~3.65 km/h flat)."
         ),
     )
     parser.add_argument(

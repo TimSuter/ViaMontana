@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:viamontana_app/l10n/app_localizations.dart';
+import 'package:viamontana_app/main.dart' show resolveAppLocale;
 import 'package:viamontana_app/models/models.dart';
 import 'package:viamontana_app/screens/home_screen.dart';
 import 'package:viamontana_app/services/viamontana_service.dart';
@@ -23,6 +26,8 @@ class _FakeApiClient implements ViaMontanaService {
   List<RouteLeg>? lastExportedGpxLegs;
   List<RouteLeg>? lastExportedPdfLegs;
   String? lastExportedPdfMapSource;
+  Locale? lastExportedGpxLocale;
+  Locale? lastExportedPdfLocale;
 
   @override
   Future<List<HutMarker>> fetchHutMarkers() async {
@@ -242,8 +247,10 @@ class _FakeApiClient implements ViaMontanaService {
   Future<ExportedFile> exportTripGpx({
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
+    Locale locale = const Locale('en'),
   }) async {
     lastExportedGpxLegs = legs;
+    lastExportedGpxLocale = locale;
     return ExportedFile(
       bytes: Uint8List.fromList([80, 75, 3, 4]),
       filename: 'viamontana_test_gpx.zip',
@@ -256,9 +263,11 @@ class _FakeApiClient implements ViaMontanaService {
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
     String mapSource = 'swisstopo',
+    Locale locale = const Locale('en'),
   }) async {
     lastExportedPdfLegs = legs;
     lastExportedPdfMapSource = mapSource;
+    lastExportedPdfLocale = locale;
     return ExportedFile(
       bytes: Uint8List.fromList([37, 80, 68, 70, 45]),
       filename: 'viamontana_test.pdf',
@@ -268,6 +277,32 @@ class _FakeApiClient implements ViaMontanaService {
 
   @override
   void dispose() {}
+}
+
+Widget _buildTestApp({
+  required ViaMontanaService apiClient,
+  Locale locale = const Locale('en'),
+  ValueChanged<Locale>? onLocaleChanged,
+  FileDownloadCallback? fileDownloader,
+}) {
+  return MaterialApp(
+    theme: AppTheme.light(),
+    locale: locale,
+    localizationsDelegates: const [
+      AppLocalizations.delegate,
+      GlobalMaterialLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+    ],
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: HomeScreen(
+      isDarkMode: false,
+      onToggleTheme: () {},
+      onLocaleChanged: onLocaleChanged,
+      apiClient: apiClient,
+      fileDownloader: fileDownloader,
+    ),
+  );
 }
 
 void main() {
@@ -305,14 +340,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: _FakeApiClient(),
-        ),
-      ),
+      _buildTestApp(apiClient: _FakeApiClient()),
     );
     await tester.pumpAndSettle();
 
@@ -368,16 +396,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final fakeApi = _FakeApiClient();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: fakeApi,
-        ),
-      ),
-    );
+    await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
     // Start at Segneshütte
@@ -420,16 +439,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final fakeApi = _FakeApiClient();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: fakeApi,
-        ),
-      ),
-    );
+    await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
     // Select starting hut
@@ -499,16 +509,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final fakeApi = _FakeApiClient();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: fakeApi,
-        ),
-      ),
-    );
+    await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
     // Still defaults to Bergwanderweg on fresh launch
@@ -530,16 +531,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final fakeApi = _FakeApiClient()..failInitialLoadOnce = true;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: fakeApi,
-        ),
-      ),
-    );
+    await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
     expect(find.text('Loading alpine huts…'), findsNothing);
@@ -587,16 +579,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     final fakeApi = _FakeApiClient();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: fakeApi,
-        ),
-      ),
-    );
+    await tester.pumpWidget(_buildTestApp(apiClient: fakeApi));
     await tester.pumpAndSettle();
 
     expect(find.text('Standard · Swiss signpost pace'), findsOneWidget);
@@ -642,16 +625,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: _FakeApiClient(),
-        ),
-      ),
-    );
+    await tester.pumpWidget(_buildTestApp(apiClient: _FakeApiClient()));
     await tester.pumpAndSettle();
 
     expect(find.text('Leisurely · +30% time'), findsOneWidget);
@@ -669,20 +643,15 @@ void main() {
     final downloadedFiles = <String>[];
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.light(),
-        home: HomeScreen(
-          isDarkMode: false,
-          onToggleTheme: () {},
-          apiClient: fakeApi,
-          fileDownloader: ({
-            required Uint8List bytes,
-            required String filename,
-            required String mimeType,
-          }) async {
-            downloadedFiles.add('$filename|$mimeType|${bytes.length}');
-          },
-        ),
+      _buildTestApp(
+        apiClient: fakeApi,
+        fileDownloader: ({
+          required Uint8List bytes,
+          required String filename,
+          required String mimeType,
+        }) async {
+          downloadedFiles.add('$filename|$mimeType|${bytes.length}');
+        },
       ),
     );
     await tester.pumpAndSettle();
@@ -702,12 +671,14 @@ void main() {
     await tester.tap(find.text('Download GPX'));
     await tester.pumpAndSettle();
     expect(fakeApi.lastExportedGpxLegs?.length, 1);
+    expect(fakeApi.lastExportedGpxLocale, const Locale('en'));
     expect(downloadedFiles, contains('viamontana_test_gpx.zip|application/zip|4'));
 
     await tester.tap(find.text('Download PDF'));
     await tester.pumpAndSettle();
     expect(fakeApi.lastExportedPdfLegs?.length, 1);
     expect(fakeApi.lastExportedPdfMapSource, 'osm');
+    expect(fakeApi.lastExportedPdfLocale, const Locale('en'));
     expect(downloadedFiles, contains('viamontana_test.pdf|application/pdf|5'));
 
     // Switch to Find itineraries and run a search
@@ -732,5 +703,94 @@ void main() {
     await tester.tap(find.text('Download PDF'));
     await tester.pumpAndSettle();
     expect(fakeApi.lastExportedPdfLegs?.length, 2);
+  });
+
+  test('resolveAppLocale maps Swiss/regional locales and falls back to en', () {
+    const supported = AppLocalizations.supportedLocales;
+    expect(resolveAppLocale(const Locale('de', 'CH'), supported), const Locale('de'));
+    expect(resolveAppLocale(const Locale('fr', 'CH'), supported), const Locale('fr'));
+    expect(resolveAppLocale(const Locale('it', 'CH'), supported), const Locale('it'));
+    expect(resolveAppLocale(const Locale('en', 'US'), supported), const Locale('en'));
+    expect(resolveAppLocale(const Locale('ja', 'JP'), supported), const Locale('en'));
+    expect(resolveAppLocale(null, supported), const Locale('en'));
+  });
+
+  testWidgets(
+      'Language switcher translates UI without placeholder banner and passes locale to exports',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeApi = _FakeApiClient();
+    Locale activeLocale = const Locale('en');
+
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) {
+          return _buildTestApp(
+            apiClient: fakeApi,
+            locale: activeLocale,
+            onLocaleChanged: (next) => setState(() => activeLocale = next),
+            fileDownloader: ({
+              required Uint8List bytes,
+              required String filename,
+              required String mimeType,
+            }) async {},
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open dropdown and select DE
+    await tester.tap(find.text('EN'));
+    await tester.pumpAndSettle();
+    expect(find.text('DE · Deutsch'), findsOneWidget);
+    expect(find.text('FR · Français'), findsOneWidget);
+    expect(find.text('IT · Italiano'), findsOneWidget);
+    await tester.tap(find.text('DE · Deutsch'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Translations are coming soon'), findsNothing);
+    expect(find.text('Tour planen'), findsOneWidget);
+    expect(find.text('Routen finden'), findsOneWidget);
+    expect(find.text('Starthütte'), findsOneWidget);
+
+    // Select starting hut and verify export receives DE locale
+    final input = find.byType(TextField).first;
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Segneshütte');
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('GPX herunterladen'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.lastExportedGpxLocale, const Locale('de'));
+
+    // Switch to FR and check localized French difficulty name
+    await tester.tap(find.text('DE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('FR · Français'));
+    await tester.pumpAndSettle();
+    expect(find.text('Créer un circuit'), findsOneWidget);
+    expect(
+      find.text('Chemin de randonnée de montagne (T2–T3)'),
+      findsOneWidget,
+    );
+
+    // Switch to IT and check localized Italian difficulty name
+    await tester.tap(find.text('FR'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('IT · Italiano'));
+    await tester.pumpAndSettle();
+    expect(find.text('Crea tour'), findsOneWidget);
+    expect(
+      find.text('Sentiero escursionistico di montagna (T2–T3)'),
+      findsOneWidget,
+    );
   });
 }

@@ -125,6 +125,25 @@ On Flutter Web, downloads are triggered via a browser Blob download
 (`flutter_app/lib/services/file_downloader_web.dart`), behind a platform
 abstraction ready for mobile targets later.
 
+### Localization (EN, DE, FR, IT)
+
+ViaMontana is fully localized in **English (`en`)**, **Swiss German (`de`)**,
+**French (`fr`)**, and **Italian (`it`)** using Flutter's `gen-l10n` pipeline
+(`flutter_app/l10n.yaml` and `flutter_app/lib/l10n/*.arb`):
+
+- **Automatic detection & persistence**: On first launch, the app matches the
+  device or browser locale by language code (e.g., `de_CH` → `de`, `fr_CH` →
+  `fr`, `it_CH` → `it`, falling back to `en`). Manual selections in the AppBar
+  language switcher (`EN`, `DE`, `FR`, `IT` with native names in the menu) are
+  persisted locally via `shared_preferences` (`viamontana_locale`).
+- **Official Swiss trail terminology**: DE uses Swiss High German (`ss`
+  spelling), FR and IT use official Suisse Rando / Sentieri Svizzeri trail
+  category names, and EN keeps the canonical `Wanderweg` / `Bergwanderweg` /
+  `Alpinwanderweg` terms.
+- **Localized exports**: Both the A4 **PDF Trip Guide** and **GPX** metadata/
+  labels follow the active language, while exported archive/PDF filenames stay
+  ASCII-slugified and GPX `<sym>` tags remain standard (`Transport` / `Lodging`).
+
 ## Architecture
 
 - **Pure-Flutter App** (`flutter_app/`): Primary cross-platform Material Design
@@ -328,6 +347,7 @@ Flutter static analysis and unit/widget tests (from `flutter_app/`):
 
 ```powershell
 cd flutter_app
+flutter gen-l10n
 flutter analyze
 flutter test
 ```

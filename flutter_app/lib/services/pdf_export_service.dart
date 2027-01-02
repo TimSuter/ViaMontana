@@ -1,10 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui' show Locale;
 
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../l10n/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import '../models/models.dart';
 import 'elevation_profile_service.dart';
 import 'pdf_map_basemap_service.dart';
@@ -117,7 +120,9 @@ class PdfExportService {
     ResolvedTrip trip, {
     String mapSource = 'swisstopo',
     DateTime? generatedAt,
+    AppLocalizations? l10n,
   }) async {
+    final loc = l10n ?? lookupAppLocalizations(const Locale('en'));
     await _ensureAssets();
     final fontReg = _fontRegular ?? pw.Font.helvetica();
     final fontBold = _fontBold ?? pw.Font.helveticaBold();
@@ -196,12 +201,12 @@ class PdfExportService {
         build: (_) => pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
-            _buildBrandHeader(trip, logoImage, dateStr),
+            _buildBrandHeader(trip, logoImage, dateStr, loc),
             pw.SizedBox(height: 8),
-            _buildKpiStrip(trip),
+            _buildKpiStrip(trip, loc),
             if (trip.hasAlpineLeg) ...[
               pw.SizedBox(height: 8),
-              _buildAlpineWarningBanner(),
+              _buildAlpineWarningBanner(loc),
             ],
             pw.SizedBox(height: 8),
             _buildOverviewMapBox(
@@ -209,10 +214,11 @@ class PdfExportService {
               basemap: overviewBasemap,
               width: _contentW,
               height: overviewMapH,
+              l10n: loc,
             ),
             pw.SizedBox(height: 10),
             pw.Text(
-              'Stage-by-Stage Overview',
+              loc.pdfStageOverviewTitle,
               style: pw.TextStyle(
                 fontSize: 10,
                 fontWeight: pw.FontWeight.bold,
@@ -220,16 +226,16 @@ class PdfExportService {
               ),
             ),
             pw.SizedBox(height: 5),
-            _buildStageTable(trip),
+            _buildStageTable(trip, loc),
             if (trip.hasUnverifiedDifficulty) ...[
               pw.SizedBox(height: 4),
               pw.Text(
-                '* Partial or unclassified swisstopo difficulty on some trail segments.',
+                loc.pdfUnverifiedFootnote,
                 style: pw.TextStyle(fontSize: 6.8, color: _cMuted),
               ),
             ],
             pw.Spacer(),
-            _buildFooter(dateStr, 1, totalPages),
+            _buildFooter(dateStr, 1, totalPages, loc),
           ],
         ),
       ),
@@ -252,7 +258,7 @@ class PdfExportService {
           build: (_) => pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.stretch,
             children: [
-              _buildRunningHeader(trip),
+              _buildRunningHeader(trip, loc),
               pw.SizedBox(height: 8),
               pw.Expanded(
                 child: _buildLegCard(
@@ -261,6 +267,7 @@ class PdfExportService {
                   basemap: legBasemaps[firstI],
                   profile: legProfiles[firstI],
                   mapHeight: legMapH,
+                  l10n: loc,
                 ),
               ),
               pw.SizedBox(height: 12),
@@ -272,12 +279,13 @@ class PdfExportService {
                     basemap: legBasemaps[secondI],
                     profile: legProfiles[secondI],
                     mapHeight: legMapH,
+                    l10n: loc,
                   ),
                 )
               else
                 pw.Expanded(child: pw.SizedBox()),
               pw.SizedBox(height: 8),
-              _buildFooter(dateStr, pageNum, totalPages),
+              _buildFooter(dateStr, pageNum, totalPages, loc),
             ],
           ),
         ),
@@ -296,6 +304,7 @@ class PdfExportService {
     ResolvedTrip trip,
     pw.MemoryImage? logo,
     String dateStr,
+    AppLocalizations l10n,
   ) {
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.center,
@@ -309,7 +318,7 @@ class PdfExportService {
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               pw.Text(
-                'ViaMontana',
+                l10n.appTitle,
                 style: pw.TextStyle(
                   fontSize: 10,
                   fontWeight: pw.FontWeight.bold,
@@ -329,8 +338,13 @@ class PdfExportService {
               ),
               pw.SizedBox(height: 1),
               pw.Text(
-                '${trip.legs.length} stages · ${trip.hutNames.length} huts · '
-                'Pace: ${trip.fitnessLevel.label} (${trip.fitnessLevel.paceHint}) · Generated $dateStr',
+                l10n.pdfHeaderSubtitle(
+                  l10n.stagesCount(trip.legs.length),
+                  l10n.hutsCount(trip.hutNames.length),
+                  l10n.fitnessLabel(trip.fitnessLevel),
+                  l10n.fitnessPaceHint(trip.fitnessLevel),
+                  dateStr,
+                ),
                 style: pw.TextStyle(fontSize: 8, color: _cMuted),
               ),
             ],
@@ -340,23 +354,25 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildKpiStrip(ResolvedTrip trip) {
+  pw.Widget _buildKpiStrip(ResolvedTrip trip, AppLocalizations l10n) {
     final durSub = trip.fitnessLevel != FitnessLevel.standard
-        ? 'Signpost: ${formatDuration(trip.totalStandardDurationH)}'
-        : 'Swiss signpost pace';
-    final diffName =
-        sacCategoryLabel(trip.maxHikingCategory).split(' (').first;
-    var sacPart = sacCategoryLabel(trip.maxHikingCategory)
-        .replaceFirst(diffName, '')
-        .replaceAll(RegExp(r'[\s()]'), '');
+        ? l10n.pdfKpiSignpostDuration(
+            l10n.formatDurationLocalized(trip.totalStandardDurationH),
+          )
+        : l10n.fitnessHintStandard;
+    final diffName = l10n.difficultyLabel(trip.maxHikingCategory);
+    var sacPart = l10n.difficultySacScale(trip.maxHikingCategory);
     if (trip.hasUnverifiedDifficulty) {
-      sacPart = sacPart.isEmpty ? 'Unverified' : '$sacPart · Unverified';
+      sacPart = sacPart.isEmpty
+          ? l10n.difficultyUnverified
+          : '$sacPart · ${l10n.difficultyUnverified}';
     }
 
-    pw.Widget box(String label, pw.Widget value, String sub) {
+    pw.Widget box(String label, pw.Widget value, String sub, {int flex = 10}) {
       return pw.Expanded(
+        flex: flex,
         child: pw.Container(
-          height: 42,
+          height: 44,
           padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 5),
           decoration: pw.BoxDecoration(
             color: _cSurface,
@@ -369,8 +385,9 @@ class PdfExportService {
             children: [
               pw.Text(
                 label,
+                maxLines: 1,
                 style: pw.TextStyle(
-                  fontSize: 6.3,
+                  fontSize: 6.1,
                   fontWeight: pw.FontWeight.bold,
                   color: _cMuted,
                 ),
@@ -379,7 +396,7 @@ class PdfExportService {
               pw.Text(
                 sub,
                 maxLines: 1,
-                style: pw.TextStyle(fontSize: 6.6, color: _cMuted),
+                style: pw.TextStyle(fontSize: 6.4, color: _cMuted),
               ),
             ],
           ),
@@ -390,11 +407,11 @@ class PdfExportService {
     return pw.Row(
       children: [
         box(
-          'TOTAL TIME',
+          l10n.pdfKpiTotalTime,
           pw.Text(
-            formatDuration(trip.totalDurationH),
+            l10n.formatDurationLocalized(trip.totalDurationH),
             style: pw.TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: pw.FontWeight.bold,
               color: _cText,
             ),
@@ -403,55 +420,57 @@ class PdfExportService {
         ),
         pw.SizedBox(width: 6),
         box(
-          'DISTANCE',
+          l10n.pdfKpiDistance,
           pw.Text(
             '${trip.totalDistanceKm.toStringAsFixed(1)} km',
             style: pw.TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: pw.FontWeight.bold,
               color: _cText,
             ),
           ),
-          '${trip.legs.length} stages',
+          l10n.stagesCount(trip.legs.length),
+          flex: 9,
         ),
         pw.SizedBox(width: 6),
         box(
-          'TOTAL ASCENT',
+          l10n.pdfKpiTotalAscent,
           pw.Text(
             '+${trip.totalAscentM.round()} m',
             style: pw.TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: pw.FontWeight.bold,
               color: _cText,
             ),
           ),
-          'Cumulative climb',
+          l10n.pdfKpiCumulativeClimb,
         ),
         pw.SizedBox(width: 6),
         box(
-          'TOTAL DESCENT',
+          l10n.pdfKpiTotalDescent,
           pw.Text(
             '-${trip.totalDescentM.round()} m',
             style: pw.TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: pw.FontWeight.bold,
               color: _cText,
             ),
           ),
-          'Cumulative drop',
+          l10n.pdfKpiCumulativeDrop,
         ),
         pw.SizedBox(width: 6),
         box(
-          'MAX DIFFICULTY',
+          l10n.pdfKpiMaxDifficulty,
           pw.Row(
             children: [
               _buildTrailBlaze(trip.maxHikingCategory, 11, 7),
               pw.SizedBox(width: 4),
               pw.Expanded(
                 child: pw.Text(
-                  _truncate(diffName, 14),
+                  _truncate(diffName, 20),
+                  maxLines: 1,
                   style: pw.TextStyle(
-                    fontSize: 8.5,
+                    fontSize: 7.4,
                     fontWeight: pw.FontWeight.bold,
                     color: _cText,
                   ),
@@ -460,12 +479,13 @@ class PdfExportService {
             ],
           ),
           sacPart,
+          flex: 12,
         ),
       ],
     );
   }
 
-  pw.Widget _buildAlpineWarningBanner() {
+  pw.Widget _buildAlpineWarningBanner(AppLocalizations l10n) {
     return pw.Container(
       padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: pw.BoxDecoration(
@@ -477,7 +497,7 @@ class PdfExportService {
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'Alpine Trail Warning (Alpinwanderweg T4-T6)',
+            l10n.pdfAlpineWarningTitle,
             style: pw.TextStyle(
               fontSize: 7.8,
               fontWeight: pw.FontWeight.bold,
@@ -486,7 +506,7 @@ class PdfExportService {
           ),
           pw.SizedBox(height: 2),
           pw.Text(
-            'Includes Alpinwanderweg (T4-T6). Check official hut route descriptions, current alpine conditions, and required gear before going.',
+            l10n.pdfAlpineWarningBody,
             style: pw.TextStyle(fontSize: 7.0, color: _cAlpinFg),
           ),
         ],
@@ -534,11 +554,15 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildDifficultyBadge(String category, String difficultyStatus) {
-    var label = sacCategoryLabel(category);
+  pw.Widget _buildDifficultyBadge(
+    String category,
+    String difficultyStatus,
+    AppLocalizations l10n,
+  ) {
+    var label = l10n.difficultyLabelWithSac(category);
     if ((difficultyStatus == 'partial' || difficultyStatus == 'unknown') &&
         category != 'unknown') {
-      label = '$label · Unverified';
+      label = '$label · ${l10n.difficultyUnverified}';
     }
     late PdfColor bg;
     late PdfColor fg;
@@ -586,7 +610,7 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildStageTable(ResolvedTrip trip) {
+  pw.Widget _buildStageTable(ResolvedTrip trip, AppLocalizations l10n) {
     final headerStyle = pw.TextStyle(
       fontSize: 7.5,
       fontWeight: pw.FontWeight.bold,
@@ -603,19 +627,23 @@ class PdfExportService {
       pw.TableRow(
         decoration: pw.BoxDecoration(color: _cPrimary),
         children: [
-          _tableCell('Stage', headerStyle),
-          _tableCell('Route', headerStyle),
-          _tableCell('Time', headerStyle, align: pw.TextAlign.right),
-          _tableCell('Dist', headerStyle, align: pw.TextAlign.right),
-          _tableCell('Asc / Desc', headerStyle, align: pw.TextAlign.right),
-          _tableCell('Difficulty', headerStyle),
+          _tableCell(l10n.pdfTableStage, headerStyle),
+          _tableCell(l10n.pdfTableRoute, headerStyle),
+          _tableCell(l10n.pdfTableTime, headerStyle, align: pw.TextAlign.right),
+          _tableCell(l10n.pdfTableDist, headerStyle, align: pw.TextAlign.right),
+          _tableCell(
+            l10n.pdfTableAscDesc,
+            headerStyle,
+            align: pw.TextAlign.right,
+          ),
+          _tableCell(l10n.pdfTableDifficulty, headerStyle),
         ],
       ),
     ];
 
     for (var i = 0; i < trip.legs.length; i++) {
       final rl = trip.legs[i];
-      var diffText = sacCategoryLabel(rl.leg.maxHikingCategory);
+      var diffText = l10n.difficultyLabelWithSac(rl.leg.maxHikingCategory);
       if ((rl.leg.difficultyStatus == 'partial' ||
               rl.leg.difficultyStatus == 'unknown') &&
           rl.leg.maxHikingCategory != 'unknown') {
@@ -632,11 +660,11 @@ class PdfExportService {
           children: [
             _tableCell(_truncate(rl.stageLabel, 18), boldCell),
             _tableCell(
-              _truncate('${rl.leg.startHut} -> ${rl.leg.destinationHut}', 38),
+              _truncate('${rl.leg.startHut} -> ${rl.leg.destinationHut}', 36),
               cellStyle,
             ),
             _tableCell(
-              formatDuration(rl.leg.durationH),
+              l10n.formatDurationLocalized(rl.leg.durationH),
               cellStyle,
               align: pw.TextAlign.right,
             ),
@@ -658,8 +686,8 @@ class PdfExportService {
                   pw.SizedBox(width: 4),
                   pw.Expanded(
                     child: pw.Text(
-                      _truncate(diffText, 22),
-                      style: pw.TextStyle(fontSize: 6.9, color: _cText),
+                      _truncate(diffText, 30),
+                      style: pw.TextStyle(fontSize: 6.5, color: _cText),
                     ),
                   ),
                 ],
@@ -681,13 +709,13 @@ class PdfExportService {
           ),
         ),
         children: [
-          _tableCell('Total', boldCell),
+          _tableCell(l10n.pdfTableTotal, boldCell),
           _tableCell(
-            '${trip.legs.length} stages · ${trip.hutNames.length} huts',
+            '${l10n.stagesCount(trip.legs.length)} · ${l10n.hutsCount(trip.hutNames.length)}',
             boldCell,
           ),
           _tableCell(
-            formatDuration(trip.totalDurationH),
+            l10n.formatDurationLocalized(trip.totalDurationH),
             boldCell,
             align: pw.TextAlign.right,
           ),
@@ -702,8 +730,12 @@ class PdfExportService {
             align: pw.TextAlign.right,
           ),
           _tableCell(
-            _truncate(sacCategoryLabel(trip.maxHikingCategory), 24),
-            boldCell,
+            _truncate(l10n.difficultyLabelWithSac(trip.maxHikingCategory), 30),
+            pw.TextStyle(
+              fontSize: 6.5,
+              fontWeight: pw.FontWeight.bold,
+              color: _cText,
+            ),
           ),
         ],
       ),
@@ -712,11 +744,11 @@ class PdfExportService {
     return pw.Table(
       columnWidths: const {
         0: pw.FixedColumnWidth(76),
-        1: pw.FlexColumnWidth(2.6),
+        1: pw.FlexColumnWidth(2.4),
         2: pw.FixedColumnWidth(46),
-        3: pw.FixedColumnWidth(44),
-        4: pw.FixedColumnWidth(68),
-        5: pw.FixedColumnWidth(112),
+        3: pw.FixedColumnWidth(42),
+        4: pw.FixedColumnWidth(66),
+        5: pw.FixedColumnWidth(128),
       },
       children: rows,
     );
@@ -733,14 +765,14 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildRunningHeader(ResolvedTrip trip) {
+  pw.Widget _buildRunningHeader(ResolvedTrip trip, AppLocalizations l10n) {
     return pw.Column(
       children: [
         pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
             pw.Text(
-              'ViaMontana',
+              l10n.appTitle,
               style: pw.TextStyle(
                 fontSize: 8.5,
                 fontWeight: pw.FontWeight.bold,
@@ -748,7 +780,7 @@ class PdfExportService {
               ),
             ),
             pw.Text(
-              _truncate('Stage Details · ${trip.title}', 70),
+              _truncate(l10n.pdfRunningHeader(trip.title), 70),
               style: pw.TextStyle(fontSize: 8.0, color: _cMuted),
             ),
           ],
@@ -759,7 +791,12 @@ class PdfExportService {
     );
   }
 
-  pw.Widget _buildFooter(String dateStr, int pageNum, int totalPages) {
+  pw.Widget _buildFooter(
+    String dateStr,
+    int pageNum,
+    int totalPages,
+    AppLocalizations l10n,
+  ) {
     return pw.Column(
       children: [
         pw.Divider(color: _cBorder, thickness: 0.5, height: 1),
@@ -768,11 +805,11 @@ class PdfExportService {
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
             pw.Text(
-              'ViaMontana Trip Guide · Generated $dateStr · Always verify trail & weather conditions locally',
+              l10n.pdfFooterText(dateStr),
               style: pw.TextStyle(fontSize: 7.2, color: _cMuted),
             ),
             pw.Text(
-              'Page $pageNum of $totalPages',
+              l10n.pdfPageOf(pageNum, totalPages),
               style: pw.TextStyle(fontSize: 7.2, color: _cMuted),
             ),
           ],
@@ -786,6 +823,7 @@ class PdfExportService {
     required MapBasemapResult basemap,
     required double width,
     required double height,
+    required AppLocalizations l10n,
   }) {
     final sx = width / basemap.widthPx;
     final sy = height / basemap.heightPx;
@@ -804,7 +842,7 @@ class PdfExportService {
           _MapMarkerSpec(
             x: mx,
             y: my,
-            badge: 'PT',
+            badge: l10n.pdfPtBadge,
             label: wp.name,
             color: _cPtBadge,
             labelAbove: true,
@@ -845,6 +883,7 @@ class PdfExportService {
       height: height,
       routes: routes,
       markers: markers,
+      l10n: l10n,
     );
   }
 
@@ -853,6 +892,7 @@ class PdfExportService {
     required MapBasemapResult basemap,
     required double width,
     required double height,
+    required AppLocalizations l10n,
   }) {
     final sx = width / basemap.widthPx;
     final sy = height / basemap.heightPx;
@@ -878,7 +918,7 @@ class PdfExportService {
       _MapMarkerSpec(
         x: sp.$1,
         y: sp.$2,
-        badge: rl.startIsPt ? 'PT' : 'A',
+        badge: rl.startIsPt ? l10n.pdfPtBadge : 'A',
         label: rl.leg.startHut,
         color: rl.startIsPt ? _cPtBadge : _cTrip,
         labelAbove: true,
@@ -886,7 +926,7 @@ class PdfExportService {
       _MapMarkerSpec(
         x: ep.$1,
         y: ep.$2,
-        badge: rl.endIsPt ? 'PT' : 'B',
+        badge: rl.endIsPt ? l10n.pdfPtBadge : 'B',
         label: rl.leg.destinationHut,
         color: rl.endIsPt ? _cPtBadge : PdfColor.fromHex('#0072B2'),
         labelAbove: false,
@@ -899,6 +939,7 @@ class PdfExportService {
       height: height,
       routes: routes,
       markers: markers,
+      l10n: l10n,
     );
   }
 
@@ -908,6 +949,7 @@ class PdfExportService {
     required double height,
     required List<_MapRouteSpec> routes,
     required List<_MapMarkerSpec> markers,
+    required AppLocalizations l10n,
   }) {
     // Scale bar calculation in PDF points
     final metersPerPt = basemap.metersPerPx * (basemap.widthPx / width);
@@ -1106,7 +1148,9 @@ class PdfExportService {
                   borderRadius: pw.BorderRadius.all(pw.Radius.circular(3)),
                 ),
                 child: pw.Text(
-                  basemap.attribution,
+                  basemap.isOfflineFallback
+                      ? l10n.attributionOffline
+                      : basemap.attribution,
                   style: pw.TextStyle(fontSize: 5.8, color: _cText),
                 ),
               ),
@@ -1159,28 +1203,38 @@ class PdfExportService {
     required MapBasemapResult basemap,
     required List<ElevationPoint>? profile,
     required double mapHeight,
+    required AppLocalizations l10n,
   }) {
-    var durTxt = formatDuration(rl.leg.durationH);
+    var durTxt = l10n.formatDurationLocalized(rl.leg.durationH);
     if (trip.fitnessLevel != FitnessLevel.standard) {
-      durTxt = '$durTxt (Std: ${formatDuration(rl.standardDurationH)})';
+      durTxt = l10n.pdfDurationStd(
+        durTxt,
+        l10n.formatDurationLocalized(rl.standardDurationH),
+      );
     }
-    final altStart =
-        rl.startAltitudeM != null ? '${rl.startAltitudeM!.round()}m' : 'n/a';
-    final altEnd =
-        rl.endAltitudeM != null ? '${rl.endAltitudeM!.round()}m' : 'n/a';
+    final altStart = rl.startAltitudeM != null
+        ? '${rl.startAltitudeM!.round()}m'
+        : l10n.pdfNotAvailable;
+    final altEnd = rl.endAltitudeM != null
+        ? '${rl.endAltitudeM!.round()}m'
+        : l10n.pdfNotAvailable;
 
-    final startRole = rl.startIsPt ? 'PT Stop' : 'Start Hut';
-    final endRole = rl.endIsPt ? 'PT Stop' : 'Dest Hut';
+    final startRole = l10n.accessLegRoleLabel(
+      isPtStop: rl.startIsPt,
+      isStart: true,
+    );
+    final endRole = l10n.accessLegRoleLabel(
+      isPtStop: rl.endIsPt,
+      isStart: false,
+    );
     final startAltS =
         rl.startAltitudeM != null ? ' · ${rl.startAltitudeM!.round()} m' : '';
     final endAltS =
         rl.endAltitudeM != null ? ' · ${rl.endAltitudeM!.round()} m' : '';
 
     final notes = <String>[
-      if (rl.kind == 'arrival' || rl.kind == 'departure')
-        'Access walk: dashed stop/hut connectors are unverified.',
-      if (rl.leg.maxHikingCategory == 'Alpinwanderweg')
-        'Alpinwanderweg (T4-T6): check official alpine conditions.',
+      if (rl.kind == 'arrival' || rl.kind == 'departure') l10n.pdfAccessNote,
+      if (rl.leg.maxHikingCategory == 'Alpinwanderweg') l10n.pdfAlpineLegNote,
     ];
 
     return pw.Container(
@@ -1228,10 +1282,10 @@ class PdfExportService {
                   child: pw.Text(
                     _truncate(
                       '${rl.leg.startHut} -> ${rl.leg.destinationHut}',
-                      38,
+                      34,
                     ),
                     style: pw.TextStyle(
-                      fontSize: 9.6,
+                      fontSize: 9.2,
                       fontWeight: pw.FontWeight.bold,
                       color: _cText,
                     ),
@@ -1241,6 +1295,7 @@ class PdfExportService {
                 _buildDifficultyBadge(
                   rl.leg.maxHikingCategory,
                   rl.leg.difficultyStatus,
+                  l10n,
                 ),
               ],
             ),
@@ -1257,11 +1312,16 @@ class PdfExportService {
               ),
             ),
             child: pw.Text(
-              'Time: $durTxt   |   Dist: ${rl.leg.distanceKm.toStringAsFixed(1)} km   |   '
-              'Ascent: +${rl.leg.ascentM.round()} m   |   Descent: -${rl.leg.descentM.round()} m   |   '
-              'Alt: $altStart -> $altEnd',
+              l10n.pdfLegMetrics(
+                durTxt,
+                rl.leg.distanceKm.toStringAsFixed(1),
+                rl.leg.ascentM.round().toString(),
+                rl.leg.descentM.round().toString(),
+                altStart,
+                altEnd,
+              ),
               style: pw.TextStyle(
-                fontSize: 7.3,
+                fontSize: 7.1,
                 fontWeight: pw.FontWeight.bold,
                 color: _cText,
               ),
@@ -1283,6 +1343,7 @@ class PdfExportService {
                         basemap: basemap,
                         width: constraints?.maxWidth ?? 275,
                         height: constraints?.maxHeight ?? mapHeight,
+                        l10n: l10n,
                       ),
                     ),
                   ),
@@ -1294,7 +1355,7 @@ class PdfExportService {
                       children: [
                         pw.Expanded(
                           flex: 57,
-                          child: _buildElevationChart(profile, rl),
+                          child: _buildElevationChart(profile, rl, l10n),
                         ),
                         pw.SizedBox(height: 6),
                         pw.Expanded(
@@ -1312,7 +1373,7 @@ class PdfExportService {
                               crossAxisAlignment: pw.CrossAxisAlignment.start,
                               children: [
                                 pw.Text(
-                                  'Endpoints & Coordinates (WGS84)',
+                                  l10n.pdfEndpointsTitle,
                                   style: pw.TextStyle(
                                     fontSize: 7.4,
                                     fontWeight: pw.FontWeight.bold,
@@ -1390,13 +1451,15 @@ class PdfExportService {
   pw.Widget _buildElevationChart(
     List<ElevationPoint>? profile,
     ResolvedLeg rl,
+    AppLocalizations l10n,
   ) {
     if (profile == null || profile.length < 2) {
       final startAlt = rl.startAltitudeM != null
           ? '${rl.startAltitudeM!.round()} m'
-          : 'n/a';
-      final endAlt =
-          rl.endAltitudeM != null ? '${rl.endAltitudeM!.round()} m' : 'n/a';
+          : l10n.pdfNotAvailable;
+      final endAlt = rl.endAltitudeM != null
+          ? '${rl.endAltitudeM!.round()} m'
+          : l10n.pdfNotAvailable;
       return pw.Container(
         padding: const pw.EdgeInsets.all(8),
         decoration: pw.BoxDecoration(
@@ -1408,7 +1471,7 @@ class PdfExportService {
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
             pw.Text(
-              'Elevation Profile',
+              l10n.pdfElevationProfileTitle,
               style: pw.TextStyle(
                 fontSize: 7.8,
                 fontWeight: pw.FontWeight.bold,
@@ -1417,17 +1480,20 @@ class PdfExportService {
             ),
             pw.Spacer(),
             pw.Text(
-              'Start: $startAlt  ->  End: $endAlt',
+              l10n.pdfElevationStartEnd(startAlt, endAlt),
               style: pw.TextStyle(fontSize: 7.4, color: _cMuted),
             ),
             pw.SizedBox(height: 4),
             pw.Text(
-              'Total Ascent: +${rl.leg.ascentM.round()} m   Descent: -${rl.leg.descentM.round()} m',
+              l10n.pdfElevationTotals(
+                rl.leg.ascentM.round().toString(),
+                rl.leg.descentM.round().toString(),
+              ),
               style: pw.TextStyle(fontSize: 7.4, color: _cMuted),
             ),
             pw.Spacer(),
             pw.Text(
-              'Swisstopo profile unavailable offline.',
+              l10n.pdfElevationOffline,
               style: pw.TextStyle(fontSize: 6.6, color: _cMuted),
             ),
           ],
@@ -1465,7 +1531,7 @@ class PdfExportService {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               pw.Text(
-                'Elevation Profile',
+                l10n.pdfElevationProfileTitle,
                 style: pw.TextStyle(
                   fontSize: 7.8,
                   fontWeight: pw.FontWeight.bold,
@@ -1473,7 +1539,10 @@ class PdfExportService {
                 ),
               ),
               pw.Text(
-                'Min ${minAlt.round()} m / Max ${maxAlt.round()} m',
+                l10n.pdfElevationMinMax(
+                  minAlt.round().toString(),
+                  maxAlt.round().toString(),
+                ),
                 style: pw.TextStyle(fontSize: 6.7, color: _cMuted),
               ),
             ],

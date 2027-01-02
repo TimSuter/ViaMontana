@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:http/http.dart' as http;
 
+import '../l10n/app_localizations.dart';
 import '../models/models.dart';
 import 'elevation_profile_service.dart';
 import 'gpx_export_service.dart';
@@ -120,14 +122,17 @@ class LocalViaMontanaService implements ViaMontanaService {
   Future<ExportedFile> exportTripGpx({
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
+    Locale locale = const Locale('en'),
   }) async {
+    final l10n = lookupAppLocalizations(locale);
     final trip = await resolveTrip(
       repository: _repository,
       planner: _planner,
       requestedLegs: legs,
       fitnessLevel: fitnessLevel,
+      l10n: l10n,
     );
-    return _gpxService.buildGpxZip(trip);
+    return _gpxService.buildGpxZip(trip, l10n: l10n);
   }
 
   @override
@@ -135,14 +140,17 @@ class LocalViaMontanaService implements ViaMontanaService {
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
     String mapSource = 'swisstopo',
+    Locale locale = const Locale('en'),
   }) async {
+    final l10n = lookupAppLocalizations(locale);
     final trip = await resolveTrip(
       repository: _repository,
       planner: _planner,
       requestedLegs: legs,
       fitnessLevel: fitnessLevel,
+      l10n: l10n,
     );
-    return _pdfService.buildTripPdf(trip, mapSource: mapSource);
+    return _pdfService.buildTripPdf(trip, mapSource: mapSource, l10n: l10n);
   }
 
   @override

@@ -7,6 +7,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../l10n/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import '../models/models.dart';
 import '../services/file_downloader.dart';
 import '../services/local_viamontana_service.dart';
@@ -30,12 +32,14 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.isDarkMode,
     required this.onToggleTheme,
+    this.onLocaleChanged,
     this.apiClient,
     this.fileDownloader,
   });
 
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
+  final ValueChanged<Locale>? onLocaleChanged;
   final ViaMontanaService? apiClient;
   final FileDownloadCallback? fileDownloader;
 
@@ -63,7 +67,12 @@ class _HomeScreenState extends State<HomeScreen> {
     Color(0xFF8B5CF6),
     Color(0xFF2F6F4E),
   ];
-  static const List<String> _languages = ['EN', 'DE', 'FR', 'IT'];
+  static const List<(String, String)> _languages = [
+    ('EN', 'English'),
+    ('DE', 'Deutsch'),
+    ('FR', 'Français'),
+    ('IT', 'Italiano'),
+  ];
   static const String _alpineDisclaimerPrefKey =
       'viamontana_alpine_disclaimer_accepted';
   static const String _fitnessLevelPrefKey = 'viamontana_fitness_level';
@@ -75,7 +84,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   PlanningMode _mode = PlanningMode.builder;
   MapSource _mapSource = MapSource.osm;
-  String _language = 'EN';
 
   bool _loadingHuts = true;
   String? _loadError;
@@ -354,8 +362,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final minE = _parseDouble(_minElevCtrl, 0);
     final maxE = _parseDouble(_maxElevCtrl, 5000);
     if (minH > maxH || minE > maxE) {
+      final l10n = AppLocalizations.of(context)!;
       setState(() {
-        _builderError = 'Minimum limits must not exceed maximum limits.';
+        _builderError = l10n.errorMinMaxLimits;
       });
       return;
     }
@@ -410,8 +419,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ]);
         nextResults = pair[0] as List<NextHut>;
         fetchedArrival = pair[1] as RouteLeg?;
-        if (fetchedArrival == null && fetchedArrivalError == null) {
-          fetchedArrivalError = 'Arrival walk unavailable.';
+        if (fetchedArrival == null && fetchedArrivalError == null && mounted) {
+          fetchedArrivalError =
+              AppLocalizations.of(context)!.errorArrivalUnavailable;
         }
       } else {
         nextResults = await nextFuture;
@@ -485,10 +495,10 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (!mounted || version != _builderRevision) return;
       if (dep == null) {
+        final l10n = AppLocalizations.of(context)!;
         setState(() {
           _finishingTrip = false;
-          _builderError =
-              'No mapped public transport exit is available for $hut. Choose another hut or continue hiking.';
+          _builderError = l10n.errorNoPtExit(hut);
         });
         return;
       }
@@ -539,7 +549,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _runSearch() async {
     final startHut = _searchStartHut;
     if (startHut == null || startHut.isEmpty) {
-      setState(() => _searchError = 'Select a starting hut first.');
+      final l10n = AppLocalizations.of(context)!;
+      setState(() => _searchError = l10n.errorSelectStartingHut);
       return;
     }
     setState(() {
@@ -582,11 +593,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _exportTripGpx(List<RouteLeg> legs) async {
     if (legs.isEmpty || _exportingGpx) return;
+    final locale = Localizations.localeOf(context);
+    final l10n = AppLocalizations.of(context)!;
     setState(() => _exportingGpx = true);
     try {
       final file = await _api.exportTripGpx(
         legs: legs,
         fitnessLevel: _fitnessLevel,
+        locale: locale,
       );
       final downloader = widget.fileDownloader ?? saveDownloadedFile;
       await downloader(
@@ -596,12 +610,12 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Downloaded ${file.filename}')),
+        SnackBar(content: Text(l10n.downloadedFile(file.filename))),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('GPX export failed: $e')),
+        SnackBar(content: Text(l10n.gpxExportFailed(e.toString()))),
       );
     } finally {
       if (mounted) setState(() => _exportingGpx = false);
@@ -610,12 +624,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _exportTripPdf(List<RouteLeg> legs) async {
     if (legs.isEmpty || _exportingPdf) return;
+    final locale = Localizations.localeOf(context);
+    final l10n = AppLocalizations.of(context)!;
     setState(() => _exportingPdf = true);
     try {
       final file = await _api.exportTripPdf(
         legs: legs,
         fitnessLevel: _fitnessLevel,
         mapSource: _mapSource.name,
+        locale: locale,
       );
       final downloader = widget.fileDownloader ?? saveDownloadedFile;
       await downloader(
@@ -625,12 +642,12 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Downloaded ${file.filename}')),
+        SnackBar(content: Text(l10n.downloadedFile(file.filename))),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('PDF export failed: $e')),
+        SnackBar(content: Text(l10n.pdfExportFailed(e.toString()))),
       );
     } finally {
       if (mounted) setState(() => _exportingPdf = false);
@@ -638,6 +655,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildExportActionsRow(List<RouteLeg> legs) {
+    final l10n = AppLocalizations.of(context)!;
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Row(
@@ -652,7 +670,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.download_rounded, size: 17),
-              label: Text(_exportingGpx ? 'Exporting…' : 'Download GPX'),
+              label: Text(_exportingGpx ? l10n.exportingGpx : l10n.downloadGpx),
             ),
           ),
           const SizedBox(width: 8),
@@ -666,7 +684,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.picture_as_pdf_rounded, size: 17),
-              label: Text(_exportingPdf ? 'Building…' : 'Download PDF'),
+              label: Text(_exportingPdf ? l10n.buildingPdf : l10n.downloadPdf),
             ),
           ),
         ],
@@ -778,6 +796,11 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
+    final activeLangCode =
+        Localizations.localeOf(context).languageCode.toUpperCase();
+    final dropdownValue =
+        _languages.any((l) => l.$1 == activeLangCode) ? activeLangCode : 'EN';
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -799,12 +822,15 @@ class _HomeScreenState extends State<HomeScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'ViaMontana',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                Text(
+                  l10n.appTitle,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 Text(
-                  'Find your way through the Alps.',
+                  l10n.appTagline,
                   style: TextStyle(
                     fontSize: 11,
                     color: scheme.onSurfaceVariant,
@@ -815,28 +841,45 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: _language,
-              borderRadius: BorderRadius.circular(12),
-              items: _languages
-                  .map(
-                    (code) => DropdownMenuItem(
-                      value: code,
-                      child: Text(
-                        code,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+          Tooltip(
+            message: l10n.languageLabel,
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: dropdownValue,
+                borderRadius: BorderRadius.circular(12),
+                selectedItemBuilder: (context) => _languages
+                    .map(
+                      (lang) => Center(
+                        child: Text(
+                          lang.$1,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) setState(() => _language = value);
-              },
+                    )
+                    .toList(),
+                items: _languages
+                    .map(
+                      (lang) => DropdownMenuItem(
+                        value: lang.$1,
+                        child: Text(
+                          '${lang.$1} · ${lang.$2}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    widget.onLocaleChanged?.call(Locale(value.toLowerCase()));
+                  }
+                },
+              ),
             ),
           ),
           IconButton(
-            tooltip: widget.isDarkMode ? 'Light mode' : 'Dark mode',
+            tooltip: widget.isDarkMode
+                ? l10n.themeLightTooltip
+                : l10n.themeDarkTooltip,
             icon: Icon(
               widget.isDarkMode
                   ? Icons.light_mode_rounded
@@ -845,23 +888,20 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: widget.onToggleTheme,
           ),
           IconButton(
-            tooltip: 'About ViaMontana',
+            tooltip: l10n.aboutTooltip,
             icon: const Icon(Icons.info_outline_rounded),
             onPressed: () {
               showAboutDialog(
                 context: context,
-                applicationName: 'ViaMontana',
+                applicationName: l10n.appTitle,
                 applicationVersion: '0.1.0',
                 applicationIcon: Icon(
                   Icons.terrain_rounded,
                   size: 36,
                   color: scheme.primary,
                 ),
-                children: const [
-                  Text(
-                    'Hut-to-hut Alpine hiking planner built with Flutter '
-                    'Material Design 3 and powered by swisstopo trail data.',
-                  ),
+                children: [
+                  Text(l10n.aboutDescription),
                 ],
               );
             },
@@ -869,99 +909,80 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: Column(
-        children: [
-          if (_language != 'EN')
-            MaterialBanner(
-              content: const Text(
-                'Translations are coming soon. The interface is currently in English.',
-              ),
-              leading: const Icon(Icons.translate_rounded),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() => _language = 'EN'),
-                  child: const Text('Switch to EN'),
-                ),
-              ],
-            ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final isWide = constraints.maxWidth >= 840;
-                if (isWide) {
-                  return Row(
-                    children: [
-                      SizedBox(
-                        width: 400,
-                        child: Material(
-                          color: scheme.surface,
-                          elevation: 0,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                right: BorderSide(color: scheme.outlineVariant),
-                              ),
-                            ),
-                            child: _buildPanelContent(),
-                          ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 840;
+          if (isWide) {
+            return Row(
+              children: [
+                SizedBox(
+                  width: 400,
+                  child: Material(
+                    color: scheme.surface,
+                    elevation: 0,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          right: BorderSide(color: scheme.outlineVariant),
                         ),
                       ),
-                      Expanded(child: _buildMap()),
-                    ],
-                  );
-                }
-
-                return Stack(
-                  children: [
-                    Positioned.fill(child: _buildMap()),
-                    DraggableScrollableSheet(
-                      initialChildSize: 0.42,
-                      minChildSize: 0.16,
-                      maxChildSize: 0.88,
-                      builder: (context, scrollController) {
-                        return Material(
-                          color: scheme.surface,
-                          elevation: 6,
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(24),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Column(
-                            children: [
-                              Padding(
-                                padding:
-                                    const EdgeInsets.only(top: 10, bottom: 4),
-                                child: Container(
-                                  width: 36,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: scheme.outlineVariant,
-                                    borderRadius: BorderRadius.circular(2),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: _buildPanelContent(
-                                  scrollController: scrollController,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                      child: _buildPanelContent(),
                     ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
+                  ),
+                ),
+                Expanded(child: _buildMap()),
+              ],
+            );
+          }
+
+          return Stack(
+            children: [
+              Positioned.fill(child: _buildMap()),
+              DraggableScrollableSheet(
+                initialChildSize: 0.42,
+                minChildSize: 0.16,
+                maxChildSize: 0.88,
+                builder: (context, scrollController) {
+                  return Material(
+                    color: scheme.surface,
+                    elevation: 6,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(24),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10, bottom: 4),
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: scheme.outlineVariant,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: _buildPanelContent(
+                            scrollController: scrollController,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   Widget _buildMap() {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final tripPolylines = <Polyline>[];
     final candidatePolylines = <Polyline<NextHut>>[];
     final gapPolylines = <Polyline>[];
@@ -1149,7 +1170,7 @@ class _HomeScreenState extends State<HomeScreen> {
         height: size,
         child: HutMarkerWidget(
           name: isCandidate
-              ? '${hut.hut} · ${formatDuration(candidateLeg.durationH)} (${candidateLeg.distanceKm.toStringAsFixed(1)} km)'
+              ? '${hut.hut} · ${l10n.formatDurationLocalized(candidateLeg.durationH)} (${candidateLeg.distanceKm.toStringAsFixed(1)} km)'
               : hut.hut,
           state: state,
           badgeNumber: isInTrip ? tripIndex + 1 : null,
@@ -1269,14 +1290,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: MapSource.osm,
-                    label: Text('OSM'),
+                    label: Text(l10n.mapSourceOsm),
                   ),
                   ButtonSegment(
                     value: MapSource.swisstopo,
-                    label: Text('Swisstopo'),
+                    label: Text(l10n.mapSourceSwisstopo),
                   ),
                 ],
                 selected: {_mapSource},
@@ -1288,22 +1309,22 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         if (_loadingHuts)
-          const Positioned(
+          Positioned(
             top: 16,
             left: 16,
             child: Card(
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
+                    const SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                    SizedBox(width: 10),
-                    Text('Loading alpine huts…'),
+                    const SizedBox(width: 10),
+                    Text(l10n.loadingHuts),
                   ],
                 ),
               ),
@@ -1327,7 +1348,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'Failed to load huts',
+                      l10n.failedToLoadHuts,
                       style: TextStyle(
                         color: scheme.onErrorContainer,
                         fontWeight: FontWeight.w600,
@@ -1336,7 +1357,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(width: 4),
                     TextButton(
                       onPressed: _loadInitialData,
-                      child: const Text('Retry'),
+                      child: Text(l10n.retry),
                     ),
                   ],
                 ),
@@ -1355,8 +1376,8 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               child: Text(
                 _mapSource == MapSource.osm
-                    ? '© OpenStreetMap contributors'
-                    : '© swisstopo',
+                    ? l10n.attributionOsm
+                    : l10n.attributionSwisstopo,
                 style: const TextStyle(fontSize: 10),
               ),
             ),
@@ -1387,7 +1408,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 8),
               FloatingActionButton.small(
                 heroTag: 'recenter',
-                tooltip: 'Reset view',
+                tooltip: l10n.resetViewTooltip,
                 onPressed: () => _mapController.move(_swissCenter, 8.2),
                 child: const Icon(Icons.my_location_rounded),
               ),
@@ -1402,6 +1423,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHoverTooltip(NextHut leg, Offset pointer, Size mapSize) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final color = _colorForOption(leg);
     const maxWidth = 250.0;
     const estHeight = 112.0;
@@ -1452,14 +1474,20 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Duration: ${formatDuration(leg.durationH)} · ${leg.distanceKm.toStringAsFixed(1)} km',
+                    l10n.hoverDuration(
+                      l10n.formatDurationLocalized(leg.durationH),
+                      leg.distanceKm.toStringAsFixed(1),
+                    ),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Elevation: ↑ ${leg.ascentM.round()} m  ↓ ${leg.descentM.round()} m',
+                    l10n.hoverElevation(
+                      leg.ascentM.round().toString(),
+                      leg.descentM.round().toString(),
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 4),
@@ -1475,7 +1503,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       if (leg.isSuggestion)
                         Text(
-                          'Outside limits',
+                          l10n.outsideLimits,
                           style: Theme.of(context).textTheme.labelSmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -1484,7 +1512,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Click to add this hike',
+                    l10n.hoverClickToAdd,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -1500,22 +1528,23 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildPanelContent({ScrollController? scrollController}) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: SegmentedButton<PlanningMode>(
             showSelectedIcon: false,
-            segments: const [
+            segments: [
               ButtonSegment(
                 value: PlanningMode.builder,
-                icon: Icon(Icons.route_rounded, size: 18),
-                label: Text('Build a trip'),
+                icon: const Icon(Icons.route_rounded, size: 18),
+                label: Text(l10n.modeBuildTrip),
               ),
               ButtonSegment(
                 value: PlanningMode.search,
-                icon: Icon(Icons.search_rounded, size: 18),
-                label: Text('Find itineraries'),
+                icon: const Icon(Icons.search_rounded, size: 18),
+                label: Text(l10n.modeFindItineraries),
               ),
             ],
             selected: {_mode},
@@ -1537,13 +1566,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Failed to load route data: $_loadError',
+                        l10n.failedToLoadRouteData(_loadError!),
                         style: TextStyle(color: scheme.onErrorContainer),
                       ),
                     ),
                     TextButton(
                       onPressed: _loadInitialData,
-                      child: const Text('Retry'),
+                      child: Text(l10n.retry),
                     ),
                   ],
                 ),
@@ -1582,12 +1611,13 @@ class _HomeScreenState extends State<HomeScreen> {
       },
       onSelected: onSelected,
       fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+        final l10n = AppLocalizations.of(context)!;
         return TextField(
           controller: controller,
           focusNode: focusNode,
           decoration: InputDecoration(
             labelText: label,
-            hintText: 'Search for a mountain hut',
+            hintText: l10n.searchHutHint,
             prefixIcon: const Icon(Icons.cabin_rounded, size: 18),
           ),
           onSubmitted: (value) {
@@ -1606,6 +1636,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildFiltersGrid({VoidCallback? onSubmitted}) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1616,7 +1647,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 controller: _minHoursCtrl,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Min hours'),
+                decoration: InputDecoration(labelText: l10n.minHoursLabel),
                 onSubmitted: (_) => onSubmitted?.call(),
               ),
             ),
@@ -1626,7 +1657,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 controller: _maxHoursCtrl,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Max hours'),
+                decoration: InputDecoration(labelText: l10n.maxHoursLabel),
                 onSubmitted: (_) => onSubmitted?.call(),
               ),
             ),
@@ -1639,7 +1670,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: TextField(
                 controller: _minElevCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Min elev (m)'),
+                decoration: InputDecoration(labelText: l10n.minElevLabel),
                 onSubmitted: (_) => onSubmitted?.call(),
               ),
             ),
@@ -1648,7 +1679,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: TextField(
                 controller: _maxElevCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Max elev (m)'),
+                decoration: InputDecoration(labelText: l10n.maxElevLabel),
                 onSubmitted: (_) => onSubmitted?.call(),
               ),
             ),
@@ -1670,13 +1701,13 @@ class _HomeScreenState extends State<HomeScreen> {
             runSpacing: 2,
             children: [
               Text(
-                'Max trail difficulty',
+                l10n.maxTrailDifficultyLabel,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
               ),
               Text(
-                '${_maxDifficulty.label} (${_maxDifficulty.sacScale})',
+                l10n.hikingDifficultyLabelWithSac(_maxDifficulty),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -1750,6 +1781,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Widget> _buildTripBuilderBody() {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final includedLegs = <RouteLeg>[
       ?_arrivalLeg,
       ..._tripLegs,
@@ -1763,13 +1795,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return [
       _buildHutAutocomplete(
-        label: 'Starting hut',
+        label: l10n.startingHutLabel,
         initialValue: _tripHuts.isNotEmpty ? _tripHuts.first : null,
         onSelected: _selectStartHut,
       ),
       const SizedBox(height: 6),
       Text(
-        'Or tap any hut symbol on the map.',
+        l10n.tapHutHint,
         style: Theme.of(context)
             .textTheme
             .bodySmall
@@ -1778,19 +1810,21 @@ class _HomeScreenState extends State<HomeScreen> {
       const SizedBox(height: 14),
       _buildFiltersGrid(onSubmitted: _loadNextHuts),
       const SizedBox(height: 10),
-      Row(
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           FilledButton.tonalIcon(
             onPressed: _tripHuts.isEmpty || _isTripFinished
                 ? null
                 : _loadNextHuts,
             icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('Update options'),
+            label: Text(l10n.updateOptions),
           ),
-          const SizedBox(width: 8),
           TextButton(
             onPressed: _resetBuilder,
-            child: const Text('Reset'),
+            child: Text(l10n.reset),
           ),
         ],
       ),
@@ -1816,11 +1850,8 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Icon(Icons.touch_app_rounded, color: scheme.primary),
                 const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'Pick a starting hut to automatically start from public '
-                    'transport and explore reachable huts day by day.',
-                  ),
+                Expanded(
+                  child: Text(l10n.builderEmptyPrompt),
                 ),
               ],
             ),
@@ -1848,7 +1879,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      _isTripFinished ? 'Your completed trip' : 'Your trip',
+                      _isTripFinished ? l10n.yourCompletedTrip : l10n.yourTrip,
                       style: Theme.of(context)
                           .textTheme
                           .titleSmall
@@ -1866,7 +1897,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     !_loadingNextHuts) ...[
                   const SizedBox(height: 6),
                   Text(
-                    'Arrival walk unavailable; totals start at the first hut.',
+                    l10n.arrivalUnavailableNote,
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
@@ -1876,10 +1907,22 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (includedLegs.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'Total: ${formatDuration(includedLegs.fold(0, (s, l) => s + l.durationH))} · '
-                    '${includedLegs.fold<double>(0, (s, l) => s + l.distanceKm).toStringAsFixed(1)} km · '
-                    '↑ ${includedLegs.fold<double>(0, (s, l) => s + l.ascentM).round()} m · '
-                    '↓ ${includedLegs.fold<double>(0, (s, l) => s + l.descentM).round()} m',
+                    l10n.totalSummary(
+                      l10n.formatDurationLocalized(
+                        includedLegs.fold(0, (s, l) => s + l.durationH),
+                      ),
+                      includedLegs
+                          .fold<double>(0, (s, l) => s + l.distanceKm)
+                          .toStringAsFixed(1),
+                      includedLegs
+                          .fold<double>(0, (s, l) => s + l.ascentM)
+                          .round()
+                          .toString(),
+                      includedLegs
+                          .fold<double>(0, (s, l) => s + l.descentM)
+                          .round()
+                          .toString(),
+                    ),
                     style: Theme.of(context)
                         .textTheme
                         .bodySmall
@@ -1900,9 +1943,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       childrenPadding: const EdgeInsets.only(bottom: 4),
                       initiallyExpanded: _detailsExpanded,
                       onExpansionChanged: (v) => _detailsExpanded = v,
-                      title: const Text(
-                        'Trip details',
-                        style: TextStyle(
+                      title: Text(
+                        l10n.tripDetails,
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1927,10 +1970,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Icon(Icons.check_circle_rounded, color: scheme.primary),
                   const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Trip complete. Use Undo below to continue planning.',
-                    ),
+                  Expanded(
+                    child: Text(l10n.tripCompletePrompt),
                   ),
                 ],
               ),
@@ -1938,7 +1979,7 @@ class _HomeScreenState extends State<HomeScreen> {
           )
         else ...[
           Text(
-            'Next hut from ${_tripHuts.last}',
+            l10n.nextHutFrom(_tripHuts.last),
             style: Theme.of(context)
                 .textTheme
                 .titleSmall
@@ -1946,7 +1987,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Click a route on the map or select a hut below. Dashed routes are outside your limits.',
+            l10n.nextHutHint,
             style: Theme.of(context)
                 .textTheme
                 .bodySmall
@@ -1964,9 +2005,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Text(
                   _maxDifficulty != HikingDifficulty.alpinwanderweg
-                      ? 'No next hikes available within ${_maxDifficulty.label} (${_maxDifficulty.sacScale}). '
-                        'Undo, adjust max trail difficulty above, or finish via public transport.'
-                      : 'No next hikes available. Undo or finish via public transport.',
+                      ? l10n.noNextHutsWithDifficulty(
+                          l10n.hikingDifficultyLabelWithSac(_maxDifficulty),
+                        )
+                      : l10n.noNextHutsGeneric,
                   style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
               ),
@@ -2014,10 +2056,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ),
                               if (next.isSuggestion)
-                                const Chip(
+                                Chip(
                                   label: Text(
-                                    'Outside limits',
-                                    style: TextStyle(fontSize: 10),
+                                    l10n.outsideLimits,
+                                    style: const TextStyle(fontSize: 10),
                                   ),
                                   visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
@@ -2030,7 +2072,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             runSpacing: 4,
                             children: [
                               Text(
-                                '${formatDuration(next.durationH)} · ${next.distanceKm.toStringAsFixed(1)} km',
+                                '${l10n.formatDurationLocalized(next.durationH)} · ${next.distanceKm.toStringAsFixed(1)} km',
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                               Text(
@@ -2050,7 +2092,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             child: FilledButton.tonalIcon(
                               onPressed: () => _addNextHut(next),
                               icon: const Icon(Icons.add_rounded, size: 16),
-                              label: const Text('Add hike'),
+                              label: Text(l10n.addHike),
                             ),
                           ),
                         ],
@@ -2066,14 +2108,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildTripDetailLegRow(RouteLeg leg, int index) {
+    final l10n = AppLocalizations.of(context)!;
     final isArrival = leg == _arrivalLeg;
     final isDeparture = leg == _departureLeg;
     final hikeIndex = index + 1 - (_arrivalLeg != null ? 1 : 0);
     final label = isArrival
-        ? 'Arrival'
+        ? l10n.legLabelArrival
         : isDeparture
-            ? 'Departure'
-            : 'Hike $hikeIndex';
+            ? l10n.legLabelDeparture
+            : l10n.legLabelHike(hikeIndex);
     return _buildLegDetailRow(
       leg,
       label: label,
@@ -2087,6 +2130,7 @@ class _HomeScreenState extends State<HomeScreen> {
     required bool isAccessLeg,
   }) {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -2097,8 +2141,12 @@ class _HomeScreenState extends State<HomeScreen> {
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
           Text(
-            '${formatDuration(leg.durationH)} · ${leg.distanceKm.toStringAsFixed(1)} km · '
-            'Ascent ${leg.ascentM.round()} m · Descent ${leg.descentM.round()} m',
+            l10n.legDetailStats(
+              l10n.formatDurationLocalized(leg.durationH),
+              leg.distanceKm.toStringAsFixed(1),
+              leg.ascentM.round().toString(),
+              leg.descentM.round().toString(),
+            ),
             style: Theme.of(context)
                 .textTheme
                 .bodySmall
@@ -2112,7 +2160,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           if (isAccessLeg)
             Text(
-              'Computed access walk. Dashed connections to the trail are unverified and excluded from totals.',
+              l10n.accessLegDisclaimer,
               style: Theme.of(context)
                   .textTheme
                   .bodySmall
@@ -2125,6 +2173,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildPinnedTripActions() {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final canUndo = (_tripLegs.isNotEmpty || _isTripFinished) && !_finishingTrip;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
@@ -2137,7 +2186,7 @@ class _HomeScreenState extends State<HomeScreen> {
           OutlinedButton.icon(
             onPressed: canUndo ? _undoLastStep : null,
             icon: const Icon(Icons.undo_rounded, size: 18),
-            label: const Text('Undo'),
+            label: Text(l10n.undo),
           ),
           const SizedBox(width: 8),
           if (!_isTripFinished)
@@ -2153,8 +2202,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.directions_transit_rounded, size: 18),
-                label: const Text(
-                  'Finish via public transport',
+                label: Text(
+                  l10n.finishViaPt,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -2164,7 +2213,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: FilledButton.tonalIcon(
                 onPressed: _resetBuilder,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Start a new trip'),
+                label: Text(l10n.startNewTrip),
               ),
             ),
         ],
@@ -2174,9 +2223,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   List<Widget> _buildSearchBody() {
     final scheme = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     return [
       _buildHutAutocomplete(
-        label: 'Starting hut',
+        label: l10n.startingHutLabel,
         initialValue: _searchStartHut,
         onSelected: _selectStartHut,
       ),
@@ -2184,15 +2234,18 @@ class _HomeScreenState extends State<HomeScreen> {
       TextField(
         controller: _daysCtrl,
         keyboardType: TextInputType.number,
-        decoration: const InputDecoration(
-          labelText: 'Hiking days (2–10)',
-          prefixIcon: Icon(Icons.calendar_today_rounded, size: 18),
+        decoration: InputDecoration(
+          labelText: l10n.daysLabel,
+          prefixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
         ),
       ),
       const SizedBox(height: 10),
       _buildFiltersGrid(onSubmitted: _runSearch),
       const SizedBox(height: 12),
-      Row(
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           FilledButton.icon(
             onPressed: _searching ? null : _runSearch,
@@ -2203,12 +2256,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.search_rounded, size: 18),
-            label: const Text('Search routes'),
+            label: Text(l10n.searchRoutes),
           ),
-          const SizedBox(width: 8),
           TextButton(
             onPressed: _resetSearch,
-            child: const Text('Reset'),
+            child: Text(l10n.reset),
           ),
         ],
       ),
@@ -2219,7 +2271,7 @@ class _HomeScreenState extends State<HomeScreen> {
       const SizedBox(height: 16),
       if (_itineraries.isNotEmpty) ...[
         Text(
-          '${_itineraries.length} option${_itineraries.length == 1 ? '' : 's'}',
+          l10n.searchOptionsCount(_itineraries.length),
           style: Theme.of(context)
               .textTheme
               .titleSmall
@@ -2252,7 +2304,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Option ${index + 1}',
+                        l10n.optionLabel(index + 1),
                         style: Theme.of(context)
                             .textTheme
                             .labelLarge
@@ -2265,9 +2317,15 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '${itinerary.days} days · ${formatDuration(itinerary.totalDurationH)} · '
-                        '${itinerary.totalDistanceKm.toStringAsFixed(1)} km · '
-                        '↑ ${itinerary.totalAscentM.round()} m · ↓ ${itinerary.totalDescentM.round()} m',
+                        l10n.itinerarySummary(
+                          itinerary.days,
+                          l10n.formatDurationLocalized(
+                            itinerary.totalDurationH,
+                          ),
+                          itinerary.totalDistanceKm.toStringAsFixed(1),
+                          itinerary.totalAscentM.round().toString(),
+                          itinerary.totalDescentM.round().toString(),
+                        ),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 4),
@@ -2288,9 +2346,9 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: ExpansionTile(
                             tilePadding: EdgeInsets.zero,
                             childrenPadding: const EdgeInsets.only(bottom: 4),
-                            title: const Text(
-                              'Trip details',
-                              style: TextStyle(
+                            title: Text(
+                              l10n.tripDetails,
+                              style: const TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -2300,10 +2358,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _buildLegDetailRow(
                                   itinerary.legs[i],
                                   label: itinerary.legs[i].kind == 'arrival'
-                                      ? 'Arrival'
+                                      ? l10n.legLabelArrival
                                       : itinerary.legs[i].kind == 'departure'
-                                          ? 'Departure'
-                                          : 'Hike ${i + 1 - (itinerary.legs.first.kind == 'arrival' ? 1 : 0)}',
+                                          ? l10n.legLabelDeparture
+                                          : l10n.legLabelHike(
+                                              i +
+                                                  1 -
+                                                  (itinerary.legs.first.kind ==
+                                                          'arrival'
+                                                      ? 1
+                                                      : 0),
+                                            ),
                                   isAccessLeg:
                                       itinerary.legs[i].kind == 'arrival' ||
                                           itinerary.legs[i].kind == 'departure',

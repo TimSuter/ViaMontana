@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import 'package:archive/archive.dart';
 
-import '../models/models.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import 'trip_export_models.dart';
 import 'viamontana_service.dart';
 
@@ -28,23 +30,22 @@ String _formatIsoUtc(DateTime dt) {
   return '${u.year}-${p2(u.month)}-${p2(u.day)}T${p2(u.hour)}:${p2(u.minute)}:${p2(u.second)}Z';
 }
 
-String _legDescription(ResolvedLeg rl, ResolvedTrip trip) {
-  final parts = <String>[
-    'Duration: ${formatDuration(rl.leg.durationH)} (${trip.fitnessLevel.label})',
-    'Distance: ${rl.leg.distanceKm.toStringAsFixed(1)} km',
-    'Ascent: ${rl.leg.ascentM.round()} m',
-    'Descent: ${rl.leg.descentM.round()} m',
-    'Difficulty: ${sacCategoryLabel(rl.leg.maxHikingCategory)}',
-  ];
+String _legDescription(ResolvedLeg rl, ResolvedTrip trip, AppLocalizations l10n) {
+  final base = l10n.gpxLegDescription(
+    l10n.formatDurationLocalized(rl.leg.durationH),
+    l10n.fitnessLabel(trip.fitnessLevel),
+    rl.leg.distanceKm.toStringAsFixed(1),
+    rl.leg.ascentM.round().toString(),
+    rl.leg.descentM.round().toString(),
+    l10n.difficultyLabelWithSac(rl.leg.maxHikingCategory),
+  );
   if (rl.kind == 'arrival' || rl.kind == 'departure') {
-    parts.add(
-      'Computed public transport access walk; short connector segments between stop/hut and trail are excluded.',
-    );
+    return '$base | ${l10n.gpxAccessNote}';
   }
-  return parts.join(' | ');
+  return base;
 }
 
-void _writeWaypoint(StringBuffer sb, StopWaypoint wp) {
+void _writeWaypoint(StringBuffer sb, StopWaypoint wp, AppLocalizations l10n) {
   sb.writeln(
     '  <wpt lat="${wp.lat.toStringAsFixed(6)}" lon="${wp.lon.toStringAsFixed(6)}">',
   );
@@ -54,20 +55,26 @@ void _writeWaypoint(StringBuffer sb, StopWaypoint wp) {
   sb.writeln('    <name>${_escapeXml(wp.name)}</name>');
   sb.writeln('    <sym>${wp.isPtStop ? 'Transport' : 'Lodging'}</sym>');
   sb.writeln(
-    '    <type>${wp.isPtStop ? 'Public Transport Stop' : 'Mountain Hut'}</type>',
+    '    <type>${_escapeXml(wp.isPtStop ? l10n.gpxWaypointPtStop : l10n.gpxWaypointHut)}</type>',
   );
   sb.writeln('  </wpt>');
 }
 
-void _writeTrack(StringBuffer sb, ResolvedLeg rl, ResolvedTrip trip) {
+void _writeTrack(
+  StringBuffer sb,
+  ResolvedLeg rl,
+  ResolvedTrip trip,
+  AppLocalizations l10n,
+) {
+  final routeTitle = l10n.exportTitleJoin(rl.leg.startHut, rl.leg.destinationHut);
   sb.writeln('  <trk>');
   sb.writeln(
-    '    <name>${_escapeXml('${rl.stageLabel}: ${rl.leg.startHut} to ${rl.leg.destinationHut}')}</name>',
+    '    <name>${_escapeXml('${rl.stageLabel}: $routeTitle')}</name>',
   );
-  sb.writeln('    <desc>${_escapeXml(_legDescription(rl, trip))}</desc>');
+  sb.writeln('    <desc>${_escapeXml(_legDescription(rl, trip, l10n))}</desc>');
   sb.writeln('    <number>${rl.index}</number>');
   sb.writeln(
-    '    <type>${_escapeXml(sacCategoryLabel(rl.leg.maxHikingCategory))}</type>',
+    '    <type>${_escapeXml(l10n.difficultyLabelWithSac(rl.leg.maxHikingCategory))}</type>',
   );
   sb.writeln('    <trkseg>');
   for (final pt in rl.points) {
@@ -87,8 +94,14 @@ class GpxExportService {
     ResolvedLeg resolvedLeg,
     ResolvedTrip trip, {
     DateTime? generatedAt,
+    AppLocalizations? l10n,
   }) {
+    final loc = l10n ?? lookupAppLocalizations(const Locale('en'));
     final timestamp = _formatIsoUtc(generatedAt ?? DateTime.now());
+    final routeTitle = loc.exportTitleJoin(
+      resolvedLeg.leg.startHut,
+      resolvedLeg.leg.destinationHut,
+    );
     final sb = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="utf-8"?>')
       ..writeln(
@@ -97,10 +110,10 @@ class GpxExportService {
       )
       ..writeln('  <metadata>')
       ..writeln(
-        '    <name>${_escapeXml('${resolvedLeg.stageLabel}: ${resolvedLeg.leg.startHut} to ${resolvedLeg.leg.destinationHut}')}</name>',
+        '    <name>${_escapeXml('${resolvedLeg.stageLabel}: $routeTitle')}</name>',
       )
       ..writeln(
-        '    <desc>${_escapeXml(_legDescription(resolvedLeg, trip))}</desc>',
+        '    <desc>${_escapeXml(_legDescription(resolvedLeg, trip, loc))}</desc>',
       )
       ..writeln('    <time>$timestamp</time>')
       ..writeln('  </metadata>');
@@ -114,6 +127,7 @@ class GpxExportService {
         altitudeM: resolvedLeg.startAltitudeM,
         isPtStop: resolvedLeg.startIsPt,
       ),
+      loc,
     );
     _writeWaypoint(
       sb,
@@ -124,8 +138,9 @@ class GpxExportService {
         altitudeM: resolvedLeg.endAltitudeM,
         isPtStop: resolvedLeg.endIsPt,
       ),
+      loc,
     );
-    _writeTrack(sb, resolvedLeg, trip);
+    _writeTrack(sb, resolvedLeg, trip, loc);
     sb.writeln('</gpx>');
     return Uint8List.fromList(utf8.encode(sb.toString()));
   }
@@ -133,14 +148,19 @@ class GpxExportService {
   Uint8List buildOverallGpx(
     ResolvedTrip trip, {
     DateTime? generatedAt,
+    AppLocalizations? l10n,
   }) {
+    final loc = l10n ?? lookupAppLocalizations(const Locale('en'));
     final timestamp = _formatIsoUtc(generatedAt ?? DateTime.now());
-    final desc = '${trip.legs.length} stages | '
-        'Total ${formatDuration(trip.totalDurationH)} (${trip.fitnessLevel.label}) | '
-        '${trip.totalDistanceKm.toStringAsFixed(1)} km | '
-        'Ascent ${trip.totalAscentM.round()} m | '
-        'Descent ${trip.totalDescentM.round()} m | '
-        'Max difficulty: ${sacCategoryLabel(trip.maxHikingCategory)}';
+    final desc = loc.gpxOverallDescription(
+      loc.stagesCount(trip.legs.length),
+      loc.formatDurationLocalized(trip.totalDurationH),
+      loc.fitnessLabel(trip.fitnessLevel),
+      trip.totalDistanceKm.toStringAsFixed(1),
+      trip.totalAscentM.round().toString(),
+      trip.totalDescentM.round().toString(),
+      loc.difficultyLabelWithSac(trip.maxHikingCategory),
+    );
 
     final sb = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="utf-8"?>')
@@ -155,10 +175,10 @@ class GpxExportService {
       ..writeln('  </metadata>');
 
     for (final wp in trip.waypoints) {
-      _writeWaypoint(sb, wp);
+      _writeWaypoint(sb, wp, loc);
     }
     for (final rl in trip.legs) {
-      _writeTrack(sb, rl, trip);
+      _writeTrack(sb, rl, trip, loc);
     }
     sb.writeln('</gpx>');
     return Uint8List.fromList(utf8.encode(sb.toString()));
@@ -175,16 +195,18 @@ class GpxExportService {
   ExportedFile buildGpxZip(
     ResolvedTrip trip, {
     DateTime? generatedAt,
+    AppLocalizations? l10n,
   }) {
+    final loc = l10n ?? lookupAppLocalizations(const Locale('en'));
     final now = generatedAt ?? DateTime.now();
     final archive = Archive();
 
-    final overallBytes = buildOverallGpx(trip, generatedAt: now);
+    final overallBytes = buildOverallGpx(trip, generatedAt: now, l10n: loc);
     archive.addFile(
       ArchiveFile('00_overall_trip.gpx', overallBytes.length, overallBytes),
     );
     for (final rl in trip.legs) {
-      final legBytes = buildLegGpx(rl, trip, generatedAt: now);
+      final legBytes = buildLegGpx(rl, trip, generatedAt: now, l10n: loc);
       archive.addFile(
         ArchiveFile(legGpxFilename(rl), legBytes.length, legBytes),
       );

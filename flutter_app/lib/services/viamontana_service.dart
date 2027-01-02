@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show Locale;
 
 import '../models/models.dart';
 
@@ -53,12 +54,14 @@ abstract class ViaMontanaService {
   Future<ExportedFile> exportTripGpx({
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
+    Locale locale = const Locale('en'),
   });
 
   Future<ExportedFile> exportTripPdf({
     required List<RouteLeg> legs,
     FitnessLevel fitnessLevel = FitnessLevel.standard,
     String mapSource = 'swisstopo',
+    Locale locale = const Locale('en'),
   });
 
   void dispose();

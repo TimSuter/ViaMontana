@@ -1,0 +1,541 @@
+{
+  "@@locale": "en",
+  "appTitle": "ViaMontana",
+  "@appTitle": {
+    "description": "Application title"
+  },
+  "appTagline": "Find your way through the Alps.",
+  "@appTagline": {
+    "description": "Subtitle shown in the app bar"
+  },
+  "aboutTooltip": "About ViaMontana",
+  "@aboutTooltip": {
+    "description": "Tooltip for the info/about button"
+  },
+  "aboutDescription": "Hut-to-hut Alpine hiking planner built with Flutter Material Design 3 and powered by swisstopo trail data.",
+  "@aboutDescription": {
+    "description": "Description in the About dialog"
+  },
+  "themeLightTooltip": "Light mode",
+  "themeDarkTooltip": "Dark mode",
+  "languageLabel": "Language",
+  "mapSourceOsm": "OSM",
+  "mapSourceSwisstopo": "Swisstopo",
+  "attributionOsm": "© OpenStreetMap contributors",
+  "attributionSwisstopo": "© swisstopo",
+  "attributionOffline": "Vector route map (offline)",
+  "resetViewTooltip": "Reset view",
+  "loadingHuts": "Loading alpine huts…",
+  "failedToLoadHuts": "Failed to load huts",
+  "failedToLoadRouteData": "Failed to load route data: {error}",
+  "@failedToLoadRouteData": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "retry": "Retry",
+  "modeBuildTrip": "Build a trip",
+  "modeFindItineraries": "Find itineraries",
+  "startingHutLabel": "Starting hut",
+  "searchHutHint": "Search for a mountain hut",
+  "tapHutHint": "Or tap any hut symbol on the map.",
+  "minHoursLabel": "Min hours",
+  "maxHoursLabel": "Max hours",
+  "minElevLabel": "Min elev (m)",
+  "maxElevLabel": "Max elev (m)",
+  "daysLabel": "Hiking days (2–10)",
+  "fitnessLevelLabel": "Fitness level",
+  "fitnessLeisurely": "Leisurely",
+  "fitnessRelaxed": "Relaxed",
+  "fitnessStandard": "Standard",
+  "fitnessFit": "Fit",
+  "fitnessFast": "Fast",
+  "fitnessHintLeisurely": "+30% time",
+  "fitnessHintRelaxed": "+15% time",
+  "fitnessHintStandard": "Swiss signpost pace",
+  "fitnessHintFit": "−15% time",
+  "fitnessHintFast": "−25% time",
+  "maxTrailDifficultyLabel": "Max trail difficulty",
+  "difficultyWanderweg": "Wanderweg",
+  "difficultyBergwanderweg": "Bergwanderweg",
+  "difficultyAlpinwanderweg": "Alpinwanderweg",
+  "difficultyUnknown": "Unknown difficulty",
+  "difficultyUnverified": "Unverified",
+  "difficultyPartialTooltip": "Some trail segments on this route lack official swisstopo classification.",
+  "difficultyUnknownTooltip": "Trail difficulty is not classified in the swisstopo dataset.",
+  "alpineWarningBanner": "Includes Alpinwanderweg (T4–T6). Check the official hut route descriptions, current alpine conditions, and required gear before going.",
+  "alpineWarningTitle": "Enable Alpinwanderweg (T4–T6)?",
+  "alpineWarningSacIntro": "Swiss hiking trails follow the SAC scale:\n• Wanderweg (T1): yellow hiking trails\n• Bergwanderweg (T2–T3): red-white-red mountain trails\n• Alpinwanderweg (T4–T6): blue-white-blue alpine routes",
+  "alpineWarningSwisstopoNote": "Swisstopo data groups T4 to T6 together and cannot distinguish T4 from T6. Alpinwanderweg routes may involve exposed, pathless, scrambling, or glaciated terrain requiring alpine experience and specialized gear.",
+  "alpineWarningAdvice": "Before considering any Alpinwanderweg route, always check the official route descriptions for the huts and current alpine conditions.",
+  "cancel": "Cancel",
+  "alpineWarningConfirm": "I understand, enable",
+  "updateOptions": "Update options",
+  "reset": "Reset",
+  "errorMinMaxLimits": "Minimum limits must not exceed maximum limits.",
+  "errorArrivalUnavailable": "Arrival walk unavailable.",
+  "errorNoPtExit": "No mapped public transport exit is available for {hut}. Choose another hut or continue hiking.",
+  "@errorNoPtExit": {
+    "placeholders": {
+      "hut": {
+        "type": "String"
+      }
+    }
+  },
+  "errorSelectStartingHut": "Select a starting hut first.",
+  "builderEmptyPrompt": "Pick a starting hut to automatically start from public transport and explore reachable huts day by day.",
+  "yourTrip": "Your trip",
+  "yourCompletedTrip": "Your completed trip",
+  "arrivalUnavailableNote": "Arrival walk unavailable; totals start at the first hut.",
+  "totalSummary": "Total: {duration} · {distance} km · ↑ {ascent} m · ↓ {descent} m",
+  "@totalSummary": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      },
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      }
+    }
+  },
+  "tripDetails": "Trip details",
+  "tripCompletePrompt": "Trip complete. Use Undo below to continue planning.",
+  "nextHutFrom": "Next hut from {hut}",
+  "@nextHutFrom": {
+    "placeholders": {
+      "hut": {
+        "type": "String"
+      }
+    }
+  },
+  "nextHutHint": "Click a route on the map or select a hut below. Dashed routes are outside your limits.",
+  "noNextHutsWithDifficulty": "No next hikes available within {difficulty}. Undo, adjust max trail difficulty above, or finish via public transport.",
+  "@noNextHutsWithDifficulty": {
+    "placeholders": {
+      "difficulty": {
+        "type": "String"
+      }
+    }
+  },
+  "noNextHutsGeneric": "No next hikes available. Undo or finish via public transport.",
+  "outsideLimits": "Outside limits",
+  "addHike": "Add hike",
+  "hoverDuration": "Duration: {duration} · {distance} km",
+  "@hoverDuration": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      }
+    }
+  },
+  "hoverElevation": "Elevation: ↑ {ascent} m  ↓ {descent} m",
+  "@hoverElevation": {
+    "placeholders": {
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      }
+    }
+  },
+  "hoverClickToAdd": "Click to add this hike",
+  "legLabelArrival": "Arrival",
+  "legLabelDeparture": "Departure",
+  "legLabelHike": "Hike {number}",
+  "@legLabelHike": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "legDetailStats": "{duration} · {distance} km · Ascent {ascent} m · Descent {descent} m",
+  "@legDetailStats": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      },
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      }
+    }
+  },
+  "accessLegDisclaimer": "Computed access walk. Dashed connections to the trail are unverified and excluded from totals.",
+  "undo": "Undo",
+  "finishViaPt": "Finish via public transport",
+  "startNewTrip": "Start a new trip",
+  "searchRoutes": "Search routes",
+  "searchOptionsCount": "{count, plural, =1{1 option} other{{count} options}}",
+  "@searchOptionsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "optionLabel": "Option {number}",
+  "@optionLabel": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "itinerarySummary": "{days, plural, =1{1 day} other{{days} days}} · {duration} · {distance} km · ↑ {ascent} m · ↓ {descent} m",
+  "@itinerarySummary": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "duration": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      },
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      }
+    }
+  },
+  "downloadGpx": "Download GPX",
+  "exportingGpx": "Exporting…",
+  "downloadPdf": "Download PDF",
+  "buildingPdf": "Building…",
+  "downloadedFile": "Downloaded {filename}",
+  "@downloadedFile": {
+    "placeholders": {
+      "filename": {
+        "type": "String"
+      }
+    }
+  },
+  "gpxExportFailed": "GPX export failed: {error}",
+  "@gpxExportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfExportFailed": "PDF export failed: {error}",
+  "@pdfExportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "ptStopTooltip": "Public transport: {name}",
+  "@ptStopTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "durationHoursOnly": "{hours}h",
+  "@durationHoursOnly": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "durationMinutesOnly": "{minutes}m",
+  "@durationMinutesOnly": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "durationHoursMinutes": "{hours}h {minutes}m",
+  "@durationHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "exportTitleJoin": "{start} to {end}",
+  "@exportTitleJoin": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "exportStageArrival": "Day {day} · Arrival",
+  "@exportStageArrival": {
+    "placeholders": {
+      "day": {
+        "type": "int"
+      }
+    }
+  },
+  "exportStageDeparture": "Day {day} · Departure",
+  "@exportStageDeparture": {
+    "placeholders": {
+      "day": {
+        "type": "int"
+      }
+    }
+  },
+  "exportStageHike": "Day {day} · Hike {hike}",
+  "@exportStageHike": {
+    "placeholders": {
+      "day": {
+        "type": "int"
+      },
+      "hike": {
+        "type": "int"
+      }
+    }
+  },
+  "gpxLegDescription": "Duration: {duration} ({fitness}) | Distance: {distance} km | Ascent: {ascent} m | Descent: {descent} m | Difficulty: {difficulty}",
+  "@gpxLegDescription": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "fitness": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      },
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      },
+      "difficulty": {
+        "type": "String"
+      }
+    }
+  },
+  "gpxAccessNote": "Computed public transport access walk; short connector segments between stop/hut and trail are excluded.",
+  "gpxOverallDescription": "{stages} | Total {duration} ({fitness}) | {distance} km | Ascent {ascent} m | Descent {descent} m | Max difficulty: {difficulty}",
+  "@gpxOverallDescription": {
+    "placeholders": {
+      "stages": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      },
+      "fitness": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      },
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      },
+      "difficulty": {
+        "type": "String"
+      }
+    }
+  },
+  "gpxWaypointPtStop": "Public Transport Stop",
+  "gpxWaypointHut": "Mountain Hut",
+  "stagesCount": "{count, plural, =1{1 stage} other{{count} stages}}",
+  "@stagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hutsCount": "{count, plural, =1{1 hut} other{{count} huts}}",
+  "@hutsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pdfHeaderSubtitle": "{stages} · {huts} · Pace: {fitness} ({hint}) · Generated {date}",
+  "@pdfHeaderSubtitle": {
+    "placeholders": {
+      "stages": {
+        "type": "String"
+      },
+      "huts": {
+        "type": "String"
+      },
+      "fitness": {
+        "type": "String"
+      },
+      "hint": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfStageOverviewTitle": "Stage-by-Stage Overview",
+  "pdfUnverifiedFootnote": "* Partial or unclassified swisstopo difficulty on some trail segments.",
+  "pdfKpiTotalTime": "TOTAL TIME",
+  "pdfKpiDistance": "DISTANCE",
+  "pdfKpiTotalAscent": "TOTAL ASCENT",
+  "pdfKpiTotalDescent": "TOTAL DESCENT",
+  "pdfKpiMaxDifficulty": "MAX DIFFICULTY",
+  "pdfKpiSignpostDuration": "Signpost: {duration}",
+  "@pdfKpiSignpostDuration": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfKpiCumulativeClimb": "Cumulative climb",
+  "pdfKpiCumulativeDrop": "Cumulative drop",
+  "pdfAlpineWarningTitle": "Alpine Trail Warning (Alpinwanderweg T4–T6)",
+  "pdfAlpineWarningBody": "Includes Alpinwanderweg (T4–T6). Check official hut route descriptions, current alpine conditions, and required gear before going.",
+  "pdfTableStage": "Stage",
+  "pdfTableRoute": "Route",
+  "pdfTableTime": "Time",
+  "pdfTableDist": "Dist",
+  "pdfTableAscDesc": "Asc / Desc",
+  "pdfTableDifficulty": "Difficulty",
+  "pdfTableTotal": "Total",
+  "pdfRunningHeader": "Stage Details · {title}",
+  "@pdfRunningHeader": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfFooterText": "ViaMontana Trip Guide · Generated {date} · Always verify trail & weather conditions locally",
+  "@pdfFooterText": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfPageOf": "Page {page} of {total}",
+  "@pdfPageOf": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "pdfPtBadge": "PT",
+  "pdfRolePtStop": "PT Stop",
+  "pdfRoleStartHut": "Start Hut",
+  "pdfRoleDestHut": "Dest Hut",
+  "pdfDurationStd": "{duration} (Std: {stdDuration})",
+  "@pdfDurationStd": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "stdDuration": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfAccessNote": "Access walk: dashed stop/hut connectors are unverified.",
+  "pdfAlpineLegNote": "Alpinwanderweg (T4–T6): check official alpine conditions.",
+  "pdfLegMetrics": "Time: {duration}   |   Dist: {distance} km   |   Ascent: +{ascent} m   |   Descent: -{descent} m   |   Alt: {altStart} -> {altEnd}",
+  "@pdfLegMetrics": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "distance": {
+        "type": "String"
+      },
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      },
+      "altStart": {
+        "type": "String"
+      },
+      "altEnd": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfEndpointsTitle": "Endpoints & Coordinates (WGS84)",
+  "pdfElevationProfileTitle": "Elevation Profile",
+  "pdfElevationMinMax": "Min {min} m / Max {max} m",
+  "@pdfElevationMinMax": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfElevationStartEnd": "Start: {start}  ->  End: {end}",
+  "@pdfElevationStartEnd": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfElevationTotals": "Total Ascent: +{ascent} m   Descent: -{descent} m",
+  "@pdfElevationTotals": {
+    "placeholders": {
+      "ascent": {
+        "type": "String"
+      },
+      "descent": {
+        "type": "String"
+      }
+    }
+  },
+  "pdfElevationOffline": "Swisstopo profile unavailable offline.",
+  "pdfNotAvailable": "n/a"
+}

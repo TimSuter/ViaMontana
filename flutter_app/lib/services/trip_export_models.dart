@@ -1,5 +1,9 @@
+import 'dart:ui' show Locale;
+
 import 'package:latlong2/latlong.dart';
 
+import '../l10n/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import '../models/models.dart';
 import 'local_planner.dart';
 import 'local_route_repository.dart';
@@ -183,7 +187,9 @@ Future<ResolvedTrip> resolveTrip({
   required LocalPlanner planner,
   required List<RouteLeg> requestedLegs,
   required FitnessLevel fitnessLevel,
+  AppLocalizations? l10n,
 }) async {
+  final loc = l10n ?? lookupAppLocalizations(const Locale('en'));
   if (requestedLegs.isEmpty || requestedLegs.length > maxExportLegs) {
     throw ArgumentError(
       'Export requires between 1 and $maxExportLegs legs.',
@@ -213,7 +219,7 @@ Future<ResolvedTrip> resolveTrip({
       if (baseLeg == null) {
         throw StateError("Arrival access leg for '$targetHut' was not found.");
       }
-      stageLabel = 'Day $idx · Arrival';
+      stageLabel = loc.stageLabel(dayIndex: idx, kind: 'arrival', hikeIndex: hikeCounter);
       filePrefix = '${idx.toString().padLeft(2, '0')}_arrival';
       startIsPt = true;
       endIsPt = false;
@@ -229,7 +235,7 @@ Future<ResolvedTrip> resolveTrip({
           "Departure access leg for '$targetHut' was not found.",
         );
       }
-      stageLabel = 'Day $idx · Departure';
+      stageLabel = loc.stageLabel(dayIndex: idx, kind: 'departure', hikeIndex: hikeCounter);
       filePrefix = '${idx.toString().padLeft(2, '0')}_departure';
       startIsPt = false;
       endIsPt = true;
@@ -245,7 +251,7 @@ Future<ResolvedTrip> resolveTrip({
         );
       }
       hikeCounter++;
-      stageLabel = 'Day $idx · Hike $hikeCounter';
+      stageLabel = loc.stageLabel(dayIndex: idx, kind: 'hut_to_hut', hikeIndex: hikeCounter);
       filePrefix = '${idx.toString().padLeft(2, '0')}_hike_$hikeCounter';
       startIsPt = false;
       endIsPt = false;
@@ -361,8 +367,10 @@ Future<ResolvedTrip> resolveTrip({
       resolvedLegs.fold<double>(0.0, (s, rl) => s + rl.leg.descentM);
 
   return ResolvedTrip(
-    title:
-        '${resolvedLegs.first.leg.startHut} to ${resolvedLegs.last.leg.destinationHut}',
+    title: loc.exportTitleJoin(
+      resolvedLegs.first.leg.startHut,
+      resolvedLegs.last.leg.destinationHut,
+    ),
     legs: resolvedLegs,
     waypoints: waypoints,
     hutNames: hutNames,

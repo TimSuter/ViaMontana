@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import '../models/models.dart';
 
 /// Official Swiss trail blaze swatch:
@@ -87,21 +89,16 @@ class DifficultyBadge extends StatelessWidget {
   final String? difficultyStatus;
   final bool compact;
 
-  String get _label => switch (category) {
-        'Wanderweg' => 'Wanderweg (T1)',
-        'Bergwanderweg' => 'Bergwanderweg (T2–T3)',
-        'Alpinwanderweg' => 'Alpinwanderweg (T4–T6)',
-        _ => 'Unknown difficulty',
-      };
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final isDark = theme.brightness == Brightness.dark;
     final isAlpine = isAlpinwanderweg(category);
     final unverified =
         difficultyStatus != null && isUnverifiedDifficulty(difficultyStatus!);
+    final label = l10n.difficultyLabelWithSac(category);
 
     final Color bgColor;
     final Color fgColor;
@@ -169,8 +166,8 @@ class DifficultyBadge extends StatelessWidget {
           Flexible(
             child: Text(
               unverified && category != 'unknown'
-                  ? '$_label · Unverified'
-                  : _label,
+                  ? '$label · ${l10n.difficultyUnverified}'
+                  : label,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: fgColor,
@@ -186,8 +183,8 @@ class DifficultyBadge extends StatelessWidget {
     if (unverified) {
       return Tooltip(
         message: difficultyStatus == 'partial'
-            ? 'Some trail segments on this route lack official swisstopo classification.'
-            : 'Trail difficulty is not classified in the swisstopo dataset.',
+            ? l10n.difficultyPartialTooltip
+            : l10n.difficultyUnknownTooltip,
         child: badge,
       );
     }
@@ -208,6 +205,7 @@ class AlpineWarningBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final isDark = theme.brightness == Brightness.dark;
     final bgColor =
         isDark ? const Color(0xFF0D2B4F) : const Color(0xFFEAF3FF);
@@ -236,8 +234,7 @@ class AlpineWarningBanner extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Includes Alpinwanderweg (T4–T6). Check the official hut route '
-              'descriptions, current alpine conditions, and required gear before going.',
+              l10n.alpineWarningBanner,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: fgColor,
                 fontSize: compact ? 11.5 : 12,
@@ -254,6 +251,7 @@ class AlpineWarningBanner extends StatelessWidget {
 /// One-time confirmation dialog shown before enabling Alpinwanderweg (T4–T6).
 Future<bool> showAlpineDisclaimerDialog(BuildContext context) async {
   final scheme = Theme.of(context).colorScheme;
+  final l10n = AppLocalizations.of(context)!;
   final result = await showDialog<bool>(
     context: context,
     builder: (dialogContext) {
@@ -263,32 +261,23 @@ Future<bool> showAlpineDisclaimerDialog(BuildContext context) async {
           color: Color(0xFF1565C0),
           size: 32,
         ),
-        title: const Text('Enable Alpinwanderweg (T4–T6)?'),
+        title: Text(l10n.alpineWarningTitle),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Swiss hiking trails follow the SAC scale:\n'
-                '• Wanderweg (T1): yellow hiking trails\n'
-                '• Bergwanderweg (T2–T3): red-white-red mountain trails\n'
-                '• Alpinwanderweg (T4–T6): blue-white-blue alpine routes',
-              ),
+              Text(l10n.alpineWarningSacIntro),
               const SizedBox(height: 12),
               Text(
-                'Swisstopo data groups T4 to T6 together and cannot distinguish '
-                'T4 from T6. Alpinwanderweg routes may involve exposed, pathless, '
-                'scrambling, or glaciated terrain requiring alpine experience and '
-                'specialized gear.',
+                l10n.alpineWarningSwisstopoNote,
                 style: TextStyle(color: scheme.onSurface),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Before considering any Alpinwanderweg route, always check the '
-                'official route descriptions for the huts and current alpine conditions.',
-                style: TextStyle(fontWeight: FontWeight.w600),
+              Text(
+                l10n.alpineWarningAdvice,
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ],
           ),
@@ -296,11 +285,11 @@ Future<bool> showAlpineDisclaimerDialog(BuildContext context) async {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('I understand, enable'),
+            child: Text(l10n.alpineWarningConfirm),
           ),
         ],
       );

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
+import '../l10n/l10n_extensions.dart';
 import '../models/models.dart';
 
 /// Discrete 5-stop Material Design 3 slider for selecting hiking fitness level.
@@ -26,6 +28,7 @@ class _FitnessLevelSelectorState extends State<FitnessLevelSelector> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final captionStyle = theme.textTheme.labelSmall?.copyWith(
       color: scheme.onSurfaceVariant,
     );
@@ -42,13 +45,13 @@ class _FitnessLevelSelectorState extends State<FitnessLevelSelector> {
             runSpacing: 2,
             children: [
               Text(
-                'Fitness level',
+                l10n.fitnessLevelLabel,
                 style: theme.textTheme.labelMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
               ),
               Text(
-                '${widget.value.label} · ${widget.value.paceHint}',
+                '${l10n.fitnessLabel(widget.value)} · ${l10n.fitnessPaceHint(widget.value)}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -66,10 +69,11 @@ class _FitnessLevelSelectorState extends State<FitnessLevelSelector> {
             min: 1,
             max: 5,
             divisions: 4,
-            label: '${widget.value.label} (${widget.value.paceHint})',
+            label:
+                '${l10n.fitnessLabel(widget.value)} (${l10n.fitnessPaceHint(widget.value)})',
             semanticFormatterCallback: (raw) {
               final level = FitnessLevel.fromLevel(raw.round());
-              return '${level.label}, ${level.paceHint}';
+              return '${l10n.fitnessLabel(level)}, ${l10n.fitnessPaceHint(level)}';
             },
             onChangeStart: (_) => _isDragging = true,
             onChanged: (raw) {
@@ -91,21 +95,21 @@ class _FitnessLevelSelectorState extends State<FitnessLevelSelector> {
             children: [
               Expanded(
                 child: Text(
-                  'Leisurely',
+                  l10n.fitnessLeisurely,
                   style: captionStyle,
                   textAlign: TextAlign.left,
                 ),
               ),
               Expanded(
                 child: Text(
-                  'Standard',
+                  l10n.fitnessStandard,
                   style: captionStyle,
                   textAlign: TextAlign.center,
                 ),
               ),
               Expanded(
                 child: Text(
-                  'Fast',
+                  l10n.fitnessFast,
                   style: captionStyle,
                   textAlign: TextAlign.right,
                 ),

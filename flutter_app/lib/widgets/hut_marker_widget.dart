@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
+
 enum HutMarkerState {
   defaultHut,
   hasAccess,
@@ -164,8 +166,9 @@ class PtStopMarkerWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Tooltip(
-      message: 'Public transport: $name',
+      message: l10n.ptStopTooltip(name),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: color,
